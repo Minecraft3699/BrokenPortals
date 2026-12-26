@@ -1615,21 +1615,26 @@ object PortalRenderer {
         drawCracks(ctx, rbs, vPos, vView, oblique)
         rbs.crumblingBufferSource().endBatch()
 
-        PortalPick.target?.let { (val b, val inner) ->
-            val hit = inner as? BlockHitResult ?: return@let
-            if (depth != 1 || b !== job.b || hit.type == HitResult.Type.MISS) return@let
-            val entity = camera.entity ?: return@let
-            val pos = hit.blockPos
-            val state = ctx.level.getBlockState(pos)
-            if (state.isAir || !ctx.level.worldBorder.isWithinBounds(pos)) return@let
-            rebind(target, rect)
-            applyViewState(vView, oblique)
-            drawOutline(
-                bufs.getBuffer(RenderType.lines()),
-                state.getShape(ctx.level, pos, CollisionContext.of(entity)),
-                pos.x - vPos.x, pos.y - vPos.y, pos.z - vPos.z
-            )
-            bufs.endBatch(RenderType.lines())
+        if (!ctx.mc.options.hideGui) {
+            PortalPick.target?.let { (val b, val inner) ->
+                val hit = inner as? BlockHitResult ?: return@let
+                if (depth != 1 || b !== job.b || hit.type == HitResult.Type.MISS) return@let
+
+                val entity = camera.entity ?: return@let
+                val pos = hit.blockPos
+                val state = ctx.level.getBlockState(pos)
+
+                if (state.isAir || !ctx.level.worldBorder.isWithinBounds(pos)) return@let
+
+                rebind(target, rect)
+                applyViewState(vView, oblique)
+                drawOutline(
+                    bufs.getBuffer(RenderType.lines()),
+                    state.getShape(ctx.level, pos, CollisionContext.of(entity)),
+                    pos.x - vPos.x, pos.y - vPos.y, pos.z - vPos.z
+                )
+                bufs.endBatch(RenderType.lines())
+            }
         }
 
         val lightTexture = mc.gameRenderer.lightTexture()
