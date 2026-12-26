@@ -62,6 +62,7 @@ object SodiumTerrain : PortalTerrain {
         val frame: Int,
         val sections: Int,
         val recursive: PortalTerrain.RecursivePass?,
+        val exit: PortalPlane?,
     )
 
     private val cachedPasses = HashMap<Long, CachedPass>()
@@ -112,7 +113,7 @@ object SodiumTerrain : PortalTerrain {
             val c = cachedPasses[key]
             if (c != null && c.manager === rsm && frameCounter - c.frame < PortalTerrain.REUSE_FRAMES &&
                 c.sections == acc.`bp$getSectionByPosition`().size &&
-                c.recursive == recursive &&
+                c.recursive == recursive && c.exit == exit &&
                 c.pos.distanceToSqr(vPos) < 1e-10 && c.view.equals(view, 1e-6f)
             ) {
                 statReused++
@@ -133,7 +134,7 @@ object SodiumTerrain : PortalTerrain {
         SodiumPortalLists.usePool(key)
         val frame = SodiumPortalLists.begin()
         val collector: SectionCollector = try {
-            val culled = if (recursive == null && twistBounds == null && exit != null && occlusionCulling) {
+            val culled = if (recursive == null && twistBounds == null && exit != null && !exit.oriented && occlusionCulling) {
                 val c = OcclusionSectionCollector(frame, rebuildQueue, sortQueue).portal()
                 if (PortalOcclusionCuller.findVisible(c, acc.`bp$getSectionByPosition`(), level, viewport, exit, distance)) c else null
             } else null
@@ -159,7 +160,7 @@ object SodiumTerrain : PortalTerrain {
         if (twistBounds == null && key != null && view != null) {
             cachedPasses[key] = CachedPass(
                 rsm, vPos, Matrix4f(view), lists, SodiumPortalLists.touchedRegions(), frameCounter,
-                acc.`bp$getSectionByPosition`().size, recursive
+                acc.`bp$getSectionByPosition`().size, recursive, exit
             )
         }
         install(rsm, acc, lists)

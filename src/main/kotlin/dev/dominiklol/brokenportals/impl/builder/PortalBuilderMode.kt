@@ -26,7 +26,8 @@ enum class PortalBuilderMode(val id: Int, val label: String, val hint: String) {
     SET_MASTER(26, "Set N:1 master", "Choose the shared exit controller"),
     ADD_ENTRANCE(27, "Add entrance", "Choose a master, then click each entrance"),
     SET_DEFAULT(28, "Set default entrance", "Choose a master, then one of its entrances"),
-    MIRROR(29, "Mirror", "Toggle a mirror on an unlinked controller");
+    MIRROR(29, "Mirror", "Toggle a mirror on an unlinked controller"),
+    GRAB_PLANE(30, "Grab plane", "Right-click a plane, aim and right-click to place");
 
     companion object {
         fun fromId(id: Int): PortalBuilderMode? = entries.firstOrNull { it.id == id }

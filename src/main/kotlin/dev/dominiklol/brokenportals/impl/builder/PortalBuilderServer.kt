@@ -4,8 +4,11 @@ import dev.dominiklol.brokenportals.api.PortalOrientation
 import dev.dominiklol.brokenportals.api.PortalPlacement
 import dev.dominiklol.brokenportals.api.PortalResult
 import dev.dominiklol.brokenportals.api.PortalSide
+import dev.dominiklol.brokenportals.api.ServerPortalRegistry
 import dev.dominiklol.brokenportals.api.surface.PortalApi
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
+import dev.dominiklol.brokenportals.impl.block.PortalCrossings
+import dev.dominiklol.brokenportals.impl.phys.PortalCollision
 import dev.dominiklol.brokenportals.impl.editor.PortalEditorServer
 import dev.dominiklol.brokenportals.impl.registry.BPItems
 import dev.dominiklol.brokenportals.impl.routing.PortalLinkMode
@@ -23,16 +26,25 @@ import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 
 internal object PortalBuilderServer {
-    fun chooseMode(player: ServerPlayer, mode: Int) {
+    fun chooseMode(player: ServerPlayer, mode: Int, grabDistance: Double = -1.0, grabSnap: Int = 0) {
         if (!player.isCreative || !player.mainHandItem.`is`(BPItems.LINKER)) return
 
         val stack = player.mainHandItem
+
+        if (mode == PortalBuilderModeRequest.GRAB_PLANE_CLICK) {
+            if (PortalBuilderState.mode(stack) == PortalBuilderMode.GRAB_PLANE) {
+                val snap = PortalBuilderGrab.Snap.entries.getOrNull(grabSnap) ?: return
+                if (grabDistance != -1.0 && grabDistance !in 0.0..PortalBuilderGrab.REACH) return
+                grabPlane(player, stack, grabDistance, snap)
+            }
+            return
+        }
 
         if (mode == PortalBuilderModeRequest.CLEAR_SELECTION) {
             val first = PortalBuilderState.pair(stack)
             if (first == null && PortalBuilderState.selected(stack) == null) return
             PortalBuilderState.clearSelection(stack)
-            message(player, if (first == null) "Selection cleared" else
+            message(player, if (PortalBuilderState.mode(stack) == PortalBuilderMode.GRAB_PLANE) "Grab cancelled" else if (first == null) "Selection cleared" else
                 "Pair cancelled. First portal is at ${first.pos.toShortString()} in ${first.dim}")
             return
         }
@@ -46,6 +58,7 @@ internal object PortalBuilderServer {
         if (!player.isCreative) return
 
         val mode = PortalBuilderState.mode(stack)
+        if (mode == PortalBuilderMode.GRAB_PLANE) return grabPlane(player, stack)
         val level = player.serverLevel()
         val selected = PortalBuilderState.selected(stack)?.takeIf { it.dim == level.dimension().location().toString() }
         val creating = mode == PortalBuilderMode.CREATE || mode == PortalBuilderMode.CREATE_PAIR
@@ -56,28 +69,29 @@ internal object PortalBuilderServer {
             return
         }
 
-        val target = PortalBuilderSelection.airTarget(player.eyePosition, player.lookAngle, if (creating) selected else null)
+        (val first, val second) = PortalBuilderSelection.airTarget(player.eyePosition, player.lookAngle, if (creating) selected else null)
             ?: return message(player, "Look at the selected plane")
 
-        if (!level.isLoaded(target.first)) return message(player, "Target is in an unloaded chunk")
-        val targetState = level.getBlockState(target.first)
+        if (!level.isLoaded(first)) return message(player, "Target is in an unloaded chunk")
+        val targetState = level.getBlockState(first)
         if (!targetState.canBeReplaced()) return message(player, "Aim at a clear block")
 
         val hit = level.clip(ClipContext(
-            player.eyePosition, Vec3.atCenterOf(target.first),
+            player.eyePosition, Vec3.atCenterOf(first),
             ClipContext.Block.COLLIDER,
             ClipContext.Fluid.NONE, player,
             )
         )
 
         if (hit.type != HitResult.Type.MISS) return message(player, "The target is obstructed")
-        use(player, stack, target.first, target.second)
+        use(player, stack, first, second)
     }
 
     fun use(player: ServerPlayer, stack: ItemStack, clicked: BlockPos, face: Direction) {
         val level = player.serverLevel()
 
         if (!player.isCreative) return
+        if (PortalBuilderState.mode(stack) == PortalBuilderMode.GRAB_PLANE) return grabPlane(player, stack)
         if (!level.isLoaded(clicked)) return message(player, "Target is in an unloaded chunk")
         if (!player.mayInteract(level, clicked)) return message(player, "You cannot build here")
 
@@ -117,15 +131,15 @@ internal object PortalBuilderServer {
             } else null
             val reversed = first != null && first.side != PortalSide.BACK &&
                     (opening.backed || first.side != PortalSide.BOTH)
-            val destination = if (reversed) opening.reversed() else opening
+            (val pos, val orientation1 = orientation, val shape, val backed) = if (reversed) opening.reversed() else opening
             val side = when {
-                !destination.backed -> PortalSide.BOTH
+                !backed -> PortalSide.BOTH
                 reversed -> PortalSide.BACK
                 else -> PortalSide.FRONT
             }
             val placement = PortalPlacement(
-                level, destination.pos, destination.orientation.front, destination.orientation.top,
-                shape = destination.shape, side = side,
+                level, pos, orientation1.front, orientation1.top,
+                shape = shape, side = side,
             )
             if (!opening.hasEmptyAnchor(level)) return message(player, "Controller needs air at ${opening.pos.toShortString()}")
             if (first != null && PortalApi.fixedShape(first)?.sameSizeAs(opening.shape) != true) {
@@ -181,6 +195,7 @@ internal object PortalBuilderServer {
             return
         }
         when (mode) {
+            PortalBuilderMode.GRAB_PLANE -> return
             PortalBuilderMode.SET_MASTER -> {
                 if (portal.linkMode == PortalLinkMode.MASTER) return message(player, "This controller is already a master")
                 if (portal.linkedPos != null) return message(player, "Unlink this controller before making it a master")
@@ -224,14 +239,14 @@ internal object PortalBuilderServer {
             }
 
             PortalBuilderMode.WIDER, PortalBuilderMode.NARROWER, PortalBuilderMode.TALLER, PortalBuilderMode.SHORTER -> {
-                val shape = PortalApi.fixedShape(portal) ?: return message(player, "Unsupported legacy shape")
-                if (shape.infinite) return message(player, "Infinite portals cannot be resized")
-                val w = shape.width + when (mode) {
+                (val width, val height, val infinite) = PortalApi.fixedShape(portal) ?: return message(player, "Unsupported legacy shape")
+                if (infinite) return message(player, "Infinite portals cannot be resized")
+                val w = width + when (mode) {
                     PortalBuilderMode.WIDER -> 1.0
                     PortalBuilderMode.NARROWER -> -1.0
                     else -> 0.0
                 }
-                val h = shape.height + when (mode) {
+                val h = height + when (mode) {
                     PortalBuilderMode.TALLER -> 1.0
                     PortalBuilderMode.SHORTER -> -1.0
                     else -> 0.0
@@ -296,6 +311,47 @@ internal object PortalBuilderServer {
                 }
             }
         }
+    }
+
+    private fun grabPlane(
+        player: ServerPlayer, stack: ItemStack, distance: Double = -1.0,
+        snap: PortalBuilderGrab.Snap = PortalBuilderGrab.Snap.OFF,
+    ) {
+        val level = player.serverLevel()
+        val dim = level.dimension().location().toString()
+        val selected = PortalBuilderState.selected(stack)
+        if (selected == null) {
+            (val portal, val grip) = PortalBuilderGrab.pick(player, ServerPortalRegistry.of(level))
+                ?: return message(player, "Aim at a portal plane or its controller")
+            if (!player.mayInteract(level, portal.blockPos)) return message(player, "You cannot edit this controller")
+            if (!PortalBuilderGrab.canMove(portal)) return message(player, "This portal cannot be grabbed while infinite, gun-created or controlled by an action")
+            PortalBuilderState.select(stack, PortalBuilderState.Selection(portal.blockPos, dim, portal.orientation, grab = grip))
+            return message(player, "Plane grabbed. Scroll to adjust distance, Ctrl + scroll to snap")
+        }
+
+        val grip = selected.grab
+        if (grip == null || selected.dim != dim) {
+            PortalBuilderState.clearSelection(stack)
+            return message(player, "Grab cancelled: the original portal is unavailable")
+        }
+        val portal = PortalApi.find(level.server, level.dimension(), selected.pos)
+        if (portal == null || !PortalBuilderGrab.canMove(portal)) {
+            PortalBuilderState.clearSelection(stack)
+            return message(player, "Grab cancelled: the portal is unavailable or controlled by an action")
+        }
+        if (!player.mayInteract(level, portal.blockPos)) return message(player, "You cannot edit this controller")
+        val adjustedGrip = if (distance == -1.0) grip else grip.copy(distance = distance)
+        val placement = PortalBuilderGrab.placement(portal, adjustedGrip, player.eyePosition, player.lookAngle, snap)
+        if (!placement.withinLimits(level)) return message(player, "Choose a loaded position within the portal shift limit")
+        if (!player.mayInteract(level, BlockPos.containing(placement.plane.center))) return message(player, "You cannot build here")
+
+        val result = PortalApi.setShift(portal, placement.shift)
+        if (result.isOk) {
+            PortalCrossings.invalidate()
+            PortalCollision.invalidateGeometry(level)
+            PortalBuilderState.clearSelection(stack)
+            message(player, "Plane placed")
+        } else report(player, result)
     }
 
     private fun resolve(player: ServerPlayer, selection: PortalBuilderState.Selection): PortalControllerBlockEntity? {

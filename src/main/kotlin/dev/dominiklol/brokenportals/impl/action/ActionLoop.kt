@@ -14,6 +14,8 @@ data class ActionLoop(
     val front: Double = 0.0,
     val width: Double = 0.0,
     val height: Double = 0.0,
+    val pitch: Double = 0.0,
+    val yaw: Double = 0.0,
 ) {
     fun save() = CompoundTag().apply {
         putBoolean("enabled", enabled)
@@ -24,6 +26,7 @@ data class ActionLoop(
         putDouble("front", front)
         putDouble("width", width)
         putDouble("height", height)
+        putDouble("pitch", pitch); putDouble("yaw", yaw)
     }
 
     companion object {
@@ -38,6 +41,8 @@ data class ActionLoop(
             Endec.DOUBLE.fieldOf("front", ActionLoop::front),
             Endec.DOUBLE.fieldOf("width", ActionLoop::width),
             Endec.DOUBLE.fieldOf("height", ActionLoop::height),
+            Endec.DOUBLE.fieldOf("pitch", ActionLoop::pitch),
+            Endec.DOUBLE.fieldOf("yaw", ActionLoop::yaw),
             ::ActionLoop
         )
 
@@ -46,6 +51,7 @@ data class ActionLoop(
             tag.getDouble("seconds").takeIf { it.isFinite() && it >= MIN_SECONDS } ?: 2.0,
             tag.getDouble("roll"), tag.getDouble("right"), tag.getDouble("up"), tag.getDouble("front"),
             tag.getDouble("width"), tag.getDouble("height"),
+            tag.getDouble("pitch"), tag.getDouble("yaw"),
         )
     }
 }

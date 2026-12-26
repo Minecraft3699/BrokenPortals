@@ -306,7 +306,6 @@ object PortalRenderer {
         val planeA: PortalPlane,
         val planeB: PortalPlane,
         val transform: PortalTransform,
-        val distSqr: Double,
         val world: ClientDimensions.World? = null,
         val priority: Boolean = false,
         val mirror: Boolean = false,
@@ -884,7 +883,7 @@ object PortalRenderer {
     private fun fogSamplePos(job: Job, vPos: Vec3): Vec3 {
         val plane = job.planeB
         val b = plane.quadBox
-        val onExit = Vec3(
+        val onExit = if (plane.oriented) plane.closestOnPlane(vPos) else Vec3(
             vPos.x.coerceIn(b.minX, b.maxX),
             vPos.y.coerceIn(b.minY, b.maxY),
             vPos.z.coerceIn(b.minZ, b.maxZ),
@@ -2157,6 +2156,7 @@ object PortalRenderer {
     }
 
     internal fun isWallPlane(plane: PortalPlane): Boolean {
+        if (plane.oriented) return false
         val c = plane.center.get(plane.axis)
         return abs(c - round(c)) <= WALL_PLANE_EPS
     }
@@ -2451,6 +2451,7 @@ object PortalRenderer {
     private val capRandom = RandomSource.create()
 
     private fun capLayer(plane: PortalPlane, cam: Vec3): CapLayer? {
+        if (plane.oriented) return null
         val d = plane.signedDistance(cam)
         if (abs(d) <= 1e-5) return null
         val axis = plane.axis
@@ -2557,12 +2558,138 @@ object PortalRenderer {
         }
     }
 
+    private fun emitOrientedCaps(
+        level: ClientLevel, plane: PortalPlane, cam: Vec3,
+        bufs: MultiBufferSource.BufferSource, pose: PoseStack,
+    ) {
+        val d = plane.signedDistance(cam)
+        if (abs(d) < 1e-5) return
+        val normal = plane.normal.scale(sign(d))
+        val face = Direction.getNearest(normal.x.toFloat(), normal.y.toFloat(), normal.z.toFloat())
+        val axis = face.axis
+        val [ua, va] = OTHER_AXES.getValue(axis)
+        val box = plane.quadBox
+        val u0 = floor(box.min(ua)).toInt()
+        val u1 = min(ceil(box.max(ua)).toInt(), u0 + CAP_MAX_SIDE)
+        val v0 = floor(box.min(va)).toInt()
+        val v1 = min(ceil(box.max(va)).toInt(), v0 + CAP_MAX_SIDE)
+        val mc = Minecraft.getInstance()
+        val used = HashSet<RenderType>()
+        val inset = max(CAP_CLIP_INSET, abs(d) * CAP_CLIP_INSET_PER_BLOCK)
+        val c = plane.center
+        val coordinates = IntArray(3)
+
+        fun at(u: Double, v: Double): Double = c.get(axis) -
+            (normal.get(ua) * (u - c.get(ua)) + normal.get(va) * (v - c.get(va))) / normal.get(axis)
+
+        fun clip(poly: List<Vec3>, coordinate: Direction.Axis, boundary: Double, sign: Double): List<Vec3> {
+            val result = ArrayList<Vec3>()
+            for (i in poly.indices) {
+                val a = poly[i]
+                val b = poly[(i + 1) % poly.size]
+                val da = (a.get(coordinate) - boundary) * sign
+                val db = (b.get(coordinate) - boundary) * sign
+                if (da >= 0.0) result.add(a)
+                if ((da >= 0.0) != (db >= 0.0)) result.add(a.lerp(b, da / (da - db)))
+            }
+            return result
+        }
+
+        for (u in u0 until u1) for (v in v0 until v1) {
+            val depths = listOf(at(u.toDouble(), v.toDouble()), at(u + 1.0, v.toDouble()),
+                at(u.toDouble(), v + 1.0), at(u + 1.0, v + 1.0))
+            val first = floor(depths.min() - CAP_BOUNDARY_EPS).toInt()
+            val last = floor(depths.max() + CAP_BOUNDARY_EPS).toInt()
+            coordinates[ua.ordinal] = u
+            coordinates[va.ordinal] = v
+            var tile = clip(plane.corners, ua, u.toDouble(), 1.0)
+            tile = clip(tile, ua, u + 1.0, -1.0)
+            tile = clip(tile, va, v.toDouble(), 1.0)
+            tile = clip(tile, va, v + 1.0, -1.0)
+            if (tile.size < 3) continue
+
+            for (w in first..last) {
+                coordinates[axis.ordinal] = w
+
+                val pos = BlockPos(coordinates[0], coordinates[1], coordinates[2])
+                val state = level.getBlockState(pos)
+
+                if (!state.isSolidRender(level, pos) || state.renderShape != RenderShape.MODEL) continue
+
+                var polygon = clip(tile, axis, w.toDouble(), 1.0)
+                polygon = clip(polygon, axis, w + 1.0, -1.0)
+
+                if (polygon.size < 3) continue
+
+                if (plane.signedDistance(pos.center) * sign(d) > 0.0 &&
+                    abs(normal.get(axis)) > 1.0 - 1e-9 &&
+                    abs(c.get(axis) - round(c.get(axis))) < CAP_BOUNDARY_EPS) continue
+
+                val model = mc.blockRenderer.getBlockModel(state)
+
+                capRandom.setSeed(state.getSeed(pos))
+
+                val quad = model.getQuads(state, face, capRandom).firstOrNull()
+                val sprite = quad?.sprite ?: model.particleIcon
+                val tint = if (quad?.isTinted == true) mc.blockColors.getColor(state, level, pos, quad.tintIndex) else -1
+                val shade = level.getShade(face, true)
+                val red = (tint shr 16 and 255) / 255f * shade
+                val green = (tint shr 8 and 255) / 255f * shade
+                val blue = (tint and 255) / 255f * shade
+                val type = capRenderType(state)
+
+                used.add(type)
+
+                val consumer = bufs.getBuffer(type)
+                val light = capLight(level, pos.relative(face), face, axis)
+
+                if (polygon[1].subtract(polygon[0]).cross(polygon[2].subtract(polygon[0])).dot(normal) < 0.0)
+                    polygon = polygon.asReversed()
+
+                fun vertex(p: Vec3) {
+                    val relative = p.subtract(cam).subtract(normal.scale(inset))
+                    val su = (p.get(ua) - u).toFloat().coerceIn(0f, 1f)
+                    val sv = (p.get(va) - v).toFloat().coerceIn(0f, 1f)
+                    consumer.addVertex(pose.last(), relative.x.toFloat(), relative.y.toFloat(), relative.z.toFloat())
+                        .setColor(red, green, blue, 1f)
+                        .setUv(sprite.u0 + (sprite.u1 - sprite.u0) * su, sprite.v0 + (sprite.v1 - sprite.v0) * sv)
+                        .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light)
+                        .setNormal(pose.last(), normal.x.toFloat(), normal.y.toFloat(), normal.z.toFloat())
+                }
+
+                for (i in 1 until polygon.lastIndex) {
+                    vertex(polygon[0]); vertex(polygon[i]); vertex(polygon[i + 1]); vertex(polygon[i + 1])
+                }
+            }
+        }
+
+        if (irisMode) {
+            RenderSystem.enablePolygonOffset()
+            RenderSystem.polygonOffset(0f, -4f)
+        }
+
+        try {
+            for (type in used) bufs.endBatch(type)
+        } finally {
+            if (irisMode) {
+                RenderSystem.polygonOffset(0f, 0f)
+                RenderSystem.disablePolygonOffset()
+            }
+        }
+    }
+
     internal fun emitClipCaps(
         owner: PortalControllerBlockEntity, plane: PortalPlane, cam: Vec3,
         bufs: MultiBufferSource.BufferSource, pose: PoseStack,
     ) {
         if (!capsEnabled(null, owner)) return
         val level = owner.level as? ClientLevel ?: return
+
+        if (plane.oriented) {
+            emitOrientedCaps(level, plane, cam, bufs, pose)
+            return
+        }
+
         val cl = capLayer(plane, cam) ?: return
 
         val key = ((portalKey(owner) * 31 + cl.layer) * 2 + (if (cl.face.axisDirection.step > 0) 1 else 0)) * 2 +

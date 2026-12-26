@@ -171,7 +171,7 @@ object PortalLight {
         if (!dirty) return
 
         val next = IdentityHashMap<Level, Long2IntOpenHashMap>()
-        for ((level, list) in active) {
+        for ([level, list] in active) {
             var merged: Long2IntOpenHashMap? = null
             for (a in list) {
                 val c = contributions[a] ?: continue
@@ -237,7 +237,8 @@ object PortalLight {
         level: ClientLevel, a: PortalControllerBlockEntity, out: Long2IntOpenHashMap,
         prior: Map<Level, Long2IntOpenHashMap>,
     ) {
-        val (b, dest) = partner(level, a) ?: return
+        val [b, dest] = partner(level, a) ?: return
+        if (a.portalPlane.oriented || b.portalPlane.oriented) return
         val t = a.transformTo(b) ?: return
         val entry = PortalFluids.Opening.of(a)
         val exit = PortalFluids.Opening.of(b)
@@ -270,7 +271,7 @@ object PortalLight {
                 val d = mapCell(t, plane, exit, f, inward) ?: continue
                 @Suppress("DEPRECATION")
                 if (!dest.hasChunkAt(d)) continue
-                val (bl, sl) = exitLight(dest, d, exitLateral, prior[dest])
+                val [bl, sl] = exitLight(dest, d, exitLateral, prior[dest])
                 if (bl > 1) blockSeeds.put(f.asLong(), bl)
                 if (sl > 1) skySeeds.put(f.asLong(), sl)
             }

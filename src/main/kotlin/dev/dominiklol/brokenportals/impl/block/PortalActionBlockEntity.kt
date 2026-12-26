@@ -53,6 +53,10 @@ class PortalActionBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state: Bl
 
     var doRoll = false
     var roll = 0.0
+    var doPitch = false
+    var pitch = 0.0
+    var doYaw = false
+    var yaw = 0.0
     var doRight = false
     var right = 0.0
     var doUp = false
@@ -73,7 +77,7 @@ class PortalActionBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state: Bl
     var single = false
     internal var afterActions: List<ActionAfter> = emptyList()
     internal val hasSizeMotion get() = doWidth || doHeight
-    internal val hasMotion get() = doRoll || doRight || doUp || doFront || hasSizeMotion
+    internal val hasMotion get() = doRoll || doPitch || doYaw || doRight || doUp || doFront || hasSizeMotion
 
     internal fun absolute(ref: ActionTarget): ActionTarget {
         val pos = blockPos.offset(BlockPos.of(ref.pos).rotate(rotation))
@@ -432,6 +436,7 @@ class PortalActionBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state: Bl
         right.takeIf { doRight }, up.takeIf { doUp }, front.takeIf { doFront },
         relative, durationTicks, easeType, easeMode,
         width.takeIf { doWidth }, height.takeIf { doHeight },
+        pitch.takeIf { doPitch }, yaw.takeIf { doYaw },
     )
 
     private fun check(level: ServerLevel): String? {
@@ -496,7 +501,7 @@ class PortalActionBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state: Bl
                 PortalMotions.startLoop(c, owner, spec.copy(durationTicks = kotlin.math.round(period * 20.0).toInt()), loop)
             } else {
                 PortalMotions.startContinuous(
-                    c, owner, spec.roll, spec.right, spec.up, spec.front, spec.width, spec.height,
+                    c, owner, spec.roll, spec.right, spec.up, spec.front, spec.width, spec.height, spec.pitch, spec.yaw,
                 )
             }
         }
@@ -601,6 +606,8 @@ class PortalActionBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state: Bl
         targetDim?.let { tag.putString("targetDim", it.location().toString()) }
 
         tag.putBoolean("doRoll", doRoll); tag.putDouble("roll", roll)
+        tag.putBoolean("doPitch", doPitch); tag.putDouble("pitch", pitch)
+        tag.putBoolean("doYaw", doYaw); tag.putDouble("yaw", yaw)
         tag.putBoolean("doRight", doRight); tag.putDouble("right", right)
         tag.putBoolean("doUp", doUp); tag.putDouble("up", up)
         tag.putBoolean("doFront", doFront); tag.putDouble("front", front)
@@ -668,6 +675,8 @@ class PortalActionBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state: Bl
         } else null
 
         doRoll = tag.getBoolean("doRoll"); roll = tag.getDouble("roll")
+        doPitch = tag.getBoolean("doPitch"); pitch = tag.getDouble("pitch")
+        doYaw = tag.getBoolean("doYaw"); yaw = tag.getDouble("yaw")
         doRight = tag.getBoolean("doRight"); right = tag.getDouble("right")
         doUp = tag.getBoolean("doUp"); up = tag.getDouble("up")
         doFront = tag.getBoolean("doFront"); front = tag.getDouble("front")

@@ -1,6 +1,8 @@
 package dev.dominiklol.brokenportals.impl.client.gui
 
 import dev.dominiklol.brokenportals.api.PortalOrientation
+import dev.dominiklol.brokenportals.api.PortalPlane
+import dev.dominiklol.brokenportals.api.PortalRotation
 import dev.dominiklol.brokenportals.api.PortalShape
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
 import dev.dominiklol.brokenportals.impl.client.handling.PortalEditorClient
@@ -46,6 +48,8 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
     private var copyShape = false
     private var side = 0
     private var passThrough = false
+    private var orientedCollision = false
+    private var rotateAperture = false
     private var customThickness = false
     private var noSelfRender = false
     private var mobVision = false
@@ -56,7 +60,7 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
     private var destroyButton: Button? = null
     private var destroyArmedUntil = 0L
 
-    override val tabs = listOf("Shape", "Facing", "Link", "Collision", "Options")
+    override val tabs = listOf("Shape", "Facing", "Link", "Collision", "Options", "OBB")
 
     init {
         load(state)
@@ -94,6 +98,9 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
         mirrored = facing.mirrored
         text[PLANE] = fmt(facing.planeOffset)
         text[ROLL] = fmt(flags.roll.toDouble())
+        text[OBB_PITCH] = fmt(flags.pitch.toDouble())
+        text[OBB_YAW] = fmt(flags.yaw.toDouble())
+        rotateAperture = flags.rotateAperture
         text[SR] = fmt(facing.shiftRight)
         text[SU] = fmt(facing.shiftUp)
         text[SF] = fmt(facing.shiftFront)
@@ -113,6 +120,7 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
         copyShape = flags.copyShapeToPartner
         side = flags.side
         passThrough = flags.passThrough
+        orientedCollision = flags.orientedCollision
         noSelfRender = flags.noSelfRender
         mobVision = flags.mobVision
         interpolateGeometry = flags.interpolateGeometry
@@ -144,6 +152,7 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
             TAB_LINK -> linkTab()
             TAB_OPTIONS -> optionsTab()
             TAB_COLLISION -> collisionTab()
+            TAB_OBB -> obbTab()
         }
     }
 
@@ -198,17 +207,6 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
             .create(left + 142, y, PANEL_W - 142, 20, Component.literal("Enter from")) { _, v -> side = v })
 
         y = row(2)
-        numberField("Roll °", ROLL, left, y, true, labelW = 50, boxW = 56)
-        for ([i, deg] in ROLL_PRESETS.withIndex()) {
-            addRenderableWidget(
-                Button.builder(Component.literal("$deg°")) {
-                    text[ROLL] = deg.toString()
-                    needsRebuild = true
-                }.bounds(left + 116 + i * 61, y, 57, 20).build()
-            )
-        }
-
-        y = row(3)
         numberField("Shift R", SR, left, y, true)
         numberField("Shift U", SU, left + 120, y, true)
         numberField("Shift F", SF, left + 240, y, true)
@@ -304,6 +302,31 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
 
         hint("Offsets are relative to the portal center.", left, row(4))
         hint("Green outline: custom collision volume.", left, row(5))
+    }
+
+    private fun obbTab() {
+        addRenderableWidget(checkbox("OBB collisions", orientedCollision || rotateAperture, left, row(0)) {
+            orientedCollision = it
+        }).active = !rotateAperture
+
+        addRenderableWidget(checkbox("Rotate aperture", rotateAperture, left, row(1)) {
+            rotateAperture = it
+            if (it) orientedCollision = true
+            needsRebuild = true
+        })
+
+        hint("Pitch and yaw automatically enable OBB rotation", left + 140, row(1))
+        numberField("Pitch °", OBB_PITCH, left, row(2), true, labelW = 62, boxW = 80)
+        numberField("Yaw °", OBB_YAW, left + 180, row(2), true, labelW = 62, boxW = 80)
+        numberField("Roll °", ROLL, left, row(3), true, labelW = 62, boxW = 80)
+
+        addRenderableWidget(Button.builder(Component.literal("Reset rotation")) {
+            for (key in listOf(OBB_PITCH, OBB_YAW, ROLL)) text[key] = "0"
+            needsRebuild = true
+        }.bounds(left + 180, row(3), 140, 20).build())
+
+        hint("Angles are relative to the controller facing.", left, row(4))
+        hint("Legacy roll keeps the opening fixed when Rotate aperture is off.", left, row(5))
     }
 
     private fun optionsTab() {
@@ -456,6 +479,9 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
         )
 
         val roll = number(ROLL, "Roll", true, 0.0) ?: return null
+        val pitch = number(OBB_PITCH, "Pitch", true, 0.0) ?: return null
+        val yaw = number(OBB_YAW, "Yaw", true, 0.0) ?: return null
+        val obb = rotateAperture || pitch != 0.0 || yaw != 0.0
 
         val linkPos = if (linked) {
             BlockPos(
@@ -472,7 +498,7 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
             facing,
             EditorLink(linked, linkPos.asLong(), linkDim.ifEmpty { dimension }, linkBoth, linkMode),
             EditorFlags(exitOnly, noRender, copyShape && linked, side, passThrough, roll.toFloat(), noSelfRender,
-                interpolateGeometry, mirror, mobVision),
+                interpolateGeometry, mirror, mobVision, orientedCollision || obb, pitch.toFloat(), yaw.toFloat(), obb),
             text[PORTAL_NAME].orEmpty(),
             thickness,
         )
@@ -515,6 +541,18 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
             .move(forward.stepX * offset, forward.stepY * offset, forward.stepZ * offset)
     }
 
+    fun previewPlane(): PortalPlane? {
+        val box = previewBox() ?: return null
+        val orientation = previewOrientation() ?: return null
+        fun angle(key: String) = text[key]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+        val rotation = PortalRotation(angle(OBB_PITCH), angle(OBB_YAW), angle(ROLL))
+        val enabled = rotateAperture || rotation.pitch != 0f || rotation.yaw != 0f
+        val axis = if (mode == EditorShapeMode.EXTENDERS)
+            (minecraft?.level?.getBlockEntity(pos) as? PortalControllerBlockEntity)?.portalAxis ?: orientation.front.axis
+            else orientation.front.axis
+        return PortalPlane(box, axis, if (enabled && rotation != PortalRotation()) rotation.frame(orientation) else null)
+    }
+
     fun previewThicknessBox(): AABB? {
         if (!customThickness) return null
         val orientation = previewOrientation() ?: return null
@@ -549,6 +587,7 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
         private const val TAB_LINK = 2
         private const val TAB_COLLISION = 3
         private const val TAB_OPTIONS = 4
+        private const val TAB_OBB = 5
 
         private const val W = "w"
         private const val H = "h"
@@ -564,6 +603,8 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
         private const val CF = "collisionFront"
         private const val PLANE = "plane"
         private const val ROLL = "roll"
+        private const val OBB_PITCH = "obbPitch"
+        private const val OBB_YAW = "obbYaw"
         private const val LX = "lx"
         private const val LY = "ly"
         private const val LZ = "lz"
@@ -571,7 +612,6 @@ class PortalEditorScreen(state: PortalEditorState) : PortalTabbedScreen(Componen
         private const val SU = "su"
         private const val SF = "sf"
 
-        private val ROLL_PRESETS = listOf(0, 90, 180, -90)
 
         private val SIDE_NAMES = listOf("both sides", "front only", "back only")
     }

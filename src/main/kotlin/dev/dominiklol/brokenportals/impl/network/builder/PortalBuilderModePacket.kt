@@ -13,7 +13,7 @@ class PortalBuilderModePacket : EndecPacket<PortalBuilderModePacket, PortalBuild
         if (!cx.isServerbound) return
         cx.enqueueWork {
             val player = cx.player as? ServerPlayer ?: return@enqueueWork
-            PortalBuilderServer.chooseMode(player, data.mode)
+            PortalBuilderServer.chooseMode(player, data.mode, data.grabDistance, data.grabSnap)
         }
     }
 

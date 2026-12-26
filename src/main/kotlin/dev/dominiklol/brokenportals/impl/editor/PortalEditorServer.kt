@@ -135,7 +135,7 @@ object PortalEditorServer {
         )
 
         val flags = EditorFlags(be.exitOnly, be.noRender, false, be.side.ordinal, be.passThrough, be.roll,
-            be.noSelfRender, be.interpolateGeometry, be.mirror, be.mobVision)
+            be.noSelfRender, be.interpolateGeometry, be.mirror, be.mobVision, be.orientedCollision, be.obbRotation.pitch, be.obbRotation.yaw, be.rotateAperture)
         val thickness = be.thicknessBox?.let { (val width, val height, val depth, val offsetRight, val offsetUp, val offsetFront) ->
             EditorThicknessBox(true, width, height, depth, offsetRight, offsetUp, offsetFront)
         } ?: EditorThicknessBox(false, shape.width, shape.height, shape.thickness)
@@ -220,16 +220,21 @@ object PortalEditorServer {
         be.noRender = c.flags.noRender
         be.side = PortalSide.entries.getOrElse(c.flags.side) { PortalSide.BOTH }
         be.passThrough = c.flags.passThrough
+        be.orientedCollision = c.flags.orientedCollision
         be.thicknessBox = c.thicknessBox.box()
         be.noSelfRender = c.flags.noSelfRender
         be.mobVision = c.flags.mobVision
         be.interpolateGeometry = c.flags.interpolateGeometry
 
         if (be.animating) {
-            messages += StatusLine.warn("An action is animating this portal: roll and shift weren't changed")
+            messages += StatusLine.warn("An action is animating this portal: rotation and shift weren't changed")
         } else {
             val newRoll = c.flags.roll.takeIf { it.isFinite() } ?: 0f
-            if (abs(Mth.wrapDegrees(newRoll - be.roll)) > 1e-3f) be.roll = newRoll
+            be.obbRotation = dev.dominiklol.brokenportals.api.PortalRotation(
+                c.flags.pitch.takeIf { it.isFinite() } ?: 0f,
+                c.flags.yaw.takeIf { it.isFinite() } ?: 0f, newRoll)
+            be.rotateAperture = c.flags.rotateAperture
+            if (be.rotateAperture) be.orientedCollision = true
             be.shift = PortalControllerBlockEntity.clampShift(
                 Vec3(c.facing.shiftRight.finite(0.0), c.facing.shiftUp.finite(0.0), c.facing.shiftFront.finite(0.0))
             )
@@ -312,15 +317,22 @@ object PortalEditorServer {
             "Shape: ${be.sizeDescription}; front ${front.serializedName}, top ${top.serializedName}" +
                 if (mirrored) ", mirrored" else ""
         )
+
         if (be.passThrough) out += StatusLine.info("Pass-through: blocks inside the portal box don't collide in the opening")
+        if (be.orientedCollision) out += StatusLine.info("Oriented cross-portal collision enabled from this side")
         if (be.mobVision) out += StatusLine.info("Mob vision enabled from this side")
         if (be.interpolateGeometry) out += StatusLine.info("Geometry interpolation: experimental, this entry only")
+
         when (be.side) {
             PortalSide.FRONT -> out += StatusLine.info("One-sided: only enterable from the front (arrow side)")
             PortalSide.BACK -> out += StatusLine.info("One-sided: only enterable from the back")
             else -> {}
         }
-        if (be.roll != 0f) out += StatusLine.info("Rolled ${"%.0f".format(be.roll)}° around the front")
+
+        if (be.obbRotation != dev.dominiklol.brokenportals.api.PortalRotation()) {
+            (val pitch, val yaw, val roll) = be.obbRotation
+            out += StatusLine.info("Rotation: pitch ${pitch}°, yaw ${yaw}°, roll ${roll}°")
+        }
         val sh = be.shift
         if (sh != Vec3.ZERO) {
             out += StatusLine.info("Shifted: right ${"%.2f".format(sh.x)}, up ${"%.2f".format(sh.y)}, front ${"%.2f".format(sh.z)}")

@@ -15,7 +15,25 @@ data class EditorFlags(
     val interpolateGeometry: Boolean = false,
     val mirror: Boolean = false,
     val mobVision: Boolean = false,
+    val orientedCollision: Boolean = false,
+    val pitch: Float = 0f,
+    val yaw: Float = 0f,
+    val rotateAperture: Boolean = false,
 ) {
+    private data class Obb(val collision: Boolean, val pitch: Float, val yaw: Float, val aperture: Boolean) {
+        companion object {
+            val ENDEC: StructEndec<Obb> = StructEndecBuilder.of(
+                Endec.BOOLEAN.fieldOf("collision", Obb::collision),
+                Endec.FLOAT.fieldOf("pitch", Obb::pitch),
+                Endec.FLOAT.fieldOf("yaw", Obb::yaw),
+                Endec.BOOLEAN.fieldOf("aperture", Obb::aperture),
+                ::Obb
+            )
+        }
+    }
+
+    private val obb get() = Obb(orientedCollision, pitch, yaw, rotateAperture)
+
     companion object {
         val ENDEC: StructEndec<EditorFlags> = StructEndecBuilder.of(
             Endec.BOOLEAN.fieldOf("exitOnly", EditorFlags::exitOnly),
@@ -28,7 +46,10 @@ data class EditorFlags(
             Endec.BOOLEAN.fieldOf("interpolateGeometry", EditorFlags::interpolateGeometry),
             Endec.BOOLEAN.fieldOf("mirror", EditorFlags::mirror),
             Endec.BOOLEAN.fieldOf("mobVision", EditorFlags::mobVision),
-            ::EditorFlags
-        )
+            Obb.ENDEC.fieldOf("obb", EditorFlags::obb)
+        ) { exitOnly, noRender, copyShape, side, passThrough, roll, noSelfRender, interpolateGeometry, mirror, mobVision, obb ->
+            EditorFlags(exitOnly, noRender, copyShape, side, passThrough, roll, noSelfRender, interpolateGeometry,
+                mirror, mobVision, obb.collision, obb.pitch, obb.yaw, obb.aperture)
+        }
     }
 }

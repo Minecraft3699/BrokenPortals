@@ -31,6 +31,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import java.util.*
+import kotlin.math.abs
 import kotlin.math.sign
 
 object PortalEntityCrossing {
@@ -448,8 +449,11 @@ object PortalEntityCrossing {
     @JvmStatic
     fun straddles(box: AABB, plane: PortalPlane): Boolean {
         if (!plane.hasArea || !box.intersects(plane.quadBox.inflate(0.05))) return false
-        val c = plane.center.get(plane.axis)
-        return box.min(plane.axis) < c && box.max(plane.axis) > c
+
+        val radius = (abs(plane.normal.x) * box.xsize + abs(plane.normal.y) * box.ysize +
+            abs(plane.normal.z) * box.zsize) * 0.5
+
+        return abs(plane.signedDistance(box.center)) < radius
     }
 
     @JvmStatic

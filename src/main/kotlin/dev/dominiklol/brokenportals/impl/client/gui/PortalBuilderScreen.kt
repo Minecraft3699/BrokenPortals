@@ -40,7 +40,7 @@ internal class PortalBuilderScreen(
     }
 
     override fun buildTab(index: Int) {
-        for ((i, mode) in MODES[index].withIndex()) {
+        for ([i, mode] in MODES[index].withIndex()) {
             val y = row(i)
             val label = if (mode == current) "* ${mode.label}" else mode.label
             addRenderableWidget(Button.builder(Component.literal(label)) {
@@ -67,7 +67,7 @@ internal class PortalBuilderScreen(
     companion object {
         private val MODES = listOf(
             listOf(PortalBuilderMode.CREATE, PortalBuilderMode.CREATE_PAIR, PortalBuilderMode.OPENING,
-                PortalBuilderMode.COPY, PortalBuilderMode.MIRROR),
+                PortalBuilderMode.COPY, PortalBuilderMode.MIRROR, PortalBuilderMode.GRAB_PLANE),
             listOf(PortalBuilderMode.WIDER, PortalBuilderMode.NARROWER, PortalBuilderMode.TALLER, PortalBuilderMode.SHORTER,
                 PortalBuilderMode.SIDE, PortalBuilderMode.PASS_THROUGH),
             listOf(PortalBuilderMode.ROLL, PortalBuilderMode.PITCH, PortalBuilderMode.YAW, PortalBuilderMode.OFFSET_FORWARD,

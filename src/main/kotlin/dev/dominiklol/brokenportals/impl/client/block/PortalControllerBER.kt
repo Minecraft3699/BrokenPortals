@@ -210,7 +210,7 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
 
         val route = PortalRouteClient.destination(be)
         val plane = be.portalPlane
-        val planeBox = visible(plane.box, be.blockPos, be).move(origin.reverse())
+        val planeBox = visible(plane.worldBox, be.blockPos, be).move(origin.reverse())
         val quad = visible(plane.quadBox, be.blockPos, be).move(origin.reverse())
         LevelRenderer.renderLineBox(poseStack, lines(), planeBox, 1f, 0.3f, 1f, 1f)
 
@@ -218,12 +218,15 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
             LevelRenderer.renderLineBox(poseStack, lines(), be.collisionBox.move(origin.reverse()), 0.25f, 1f, 0.35f, 1f)
         }
 
-        if (be.linkMode == PortalLinkMode.PAIR || route == null || !be.shouldRender) {
+        if (plane.oriented) {
+            val corners = plane.corners.map { it.subtract(origin) }
+            for (i in corners.indices) line(lines(), pose, corners[i], corners[(i + 1) % corners.size], MAGENTA)
+        } else if (be.linkMode == PortalLinkMode.PAIR || route == null || !be.shouldRender) {
             DebugRenderer.renderFilledBox(poseStack, bufferSource, quad, 1f, 0.3f, 1f, if (be.shouldRender) 0.18f else 0.07f)
         }
 
         val planeCenter = quad.center
-        val forward = dir(be.planeForward)
+        val forward = plane.normal.scale(be.planeForward.axisDirection.step.toDouble())
         arrow(lines(), pose, planeCenter, planeCenter.add(forward), MAGENTA, 0.2)
 
         if (be.side != PortalSide.BOTH) {

@@ -95,7 +95,7 @@ internal object IrisPortalShadows {
     }
 
     private fun quad(vc: VertexConsumer, plane: PortalPlane, m: Double, cam: Vector3d) {
-        val (ua, va) = lateralAxes(plane.axis)
+        val [ua, va] = lateralAxes(plane.axis)
         val u0 = plane.box.min(ua) - m; val u1 = plane.box.max(ua) + m
         val v0 = plane.box.min(va) - m; val v1 = plane.box.max(va) + m
         val c = plane.center.get(plane.axis)
@@ -108,7 +108,7 @@ internal object IrisPortalShadows {
         for (side in intArrayOf(1, -1)) {
             val order = if (side > 0) intArrayOf(0, 1, 2, 3) else intArrayOf(3, 2, 1, 0)
             for (k in order) {
-                val p = corners[k]
+                val p = plane.toWorld(corners[k])
                 vc.addVertex(
                     (p.x - cam.x).toFloat(), (p.y - cam.y).toFloat(), (p.z - cam.z).toFloat(),
                     -1,

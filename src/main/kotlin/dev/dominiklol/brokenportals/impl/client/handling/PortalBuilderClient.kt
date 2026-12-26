@@ -1,10 +1,12 @@
 package dev.dominiklol.brokenportals.impl.client.handling
 
 import com.mojang.blaze3d.vertex.PoseStack
+import com.mojang.blaze3d.vertex.VertexConsumer
 import dev.dominiklol.brokenportals.api.PortalPlane
 import dev.dominiklol.brokenportals.api.surface.PortalApi
 import dev.dominiklol.brokenportals.impl.ForceRuntimeInit
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
+import dev.dominiklol.brokenportals.impl.builder.PortalBuilderGrab
 import dev.dominiklol.brokenportals.impl.builder.PortalBuilderMode
 import dev.dominiklol.brokenportals.impl.builder.PortalBuilderModeRequest
 import dev.dominiklol.brokenportals.impl.builder.PortalBuilderSelection
@@ -13,6 +15,7 @@ import dev.dominiklol.brokenportals.impl.client.gui.PortalBuilderScreen
 import dev.dominiklol.brokenportals.impl.registry.BPItems
 import dev.dominiklol.brokenportals.impl.registry.BPPackets
 import net.minecraft.client.gui.GuiGraphics
+import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.LevelRenderer
 import net.minecraft.client.renderer.MultiBufferSource
@@ -27,9 +30,12 @@ import net.thebrokenscript.brokencore.api.client.event.RenderEvents
 import net.thebrokenscript.brokencore.api.client.event.RenderStage
 import net.thebrokenscript.brokencore.api.dsl.MC
 import net.thebrokenscript.brokencore.api.network.PacketSender
+import net.thebrokenscript.brokencore.api.platform.PlatformUtil
+import org.joml.Vector3f
 import net.thebrokenscript.brokencore.api.event.GameEvent.Companion.on
 import net.thebrokenscript.brokencore.api.util.Side
 import net.thebrokenscript.brokencore.api.util.SideOnly
+import java.util.Locale
 
 @ForceRuntimeInit
 @SideOnly(Side.CLIENT)
@@ -47,26 +53,115 @@ object PortalBuilderClient {
     private var key: PreviewKey? = null
     private var opening: PortalBuilderSelection.Opening? = null
     private var previewStatus: PreviewStatus? = null
+    private var grabClickHeld = false
+    private var grabEdit: GrabEdit? = null
+    private var grabSnap = PortalBuilderGrab.Snap.OFF
+
+    private data class GrabEdit(
+        val level: ClientLevel,
+        val slot: Int,
+        val selection: PortalBuilderState.Selection,
+        var distance: Double,
+        var snapScroll: Double = 0.0,
+    )
 
     private data class PreviewStatus(val text: String, val invalid: Boolean)
 
     init {
+        PlatformUtil.onClientTickEnd {
+            if (!MC.options.keyUse.isDown || MC.player == null || MC.screen != null) grabClickHeld = false
+            if (grabEdit != null && currentGrab() == null) grabEdit = null
+        }
         RenderEvents.LEVEL_STAGE.on {
             if (stage == RenderStage.AFTER_TRANSLUCENT_BLOCKS) renderPreview(poseStack, bufs.bufferSource())
         }
     }
 
     fun open(stack: ItemStack) {
-        MC.setScreen(PortalBuilderScreen(
-            PortalBuilderState.mode(stack), PortalBuilderState.selected(stack) != null, PortalBuilderState.pair(stack),
-        ))
+        MC.setScreen(
+            PortalBuilderScreen(
+                PortalBuilderState.mode(stack),
+                PortalBuilderState.selected(stack) != null,
+                PortalBuilderState.pair(stack),
+            )
+        )
+    }
+
+    @JvmStatic
+    fun tryGrabPlane(): Boolean {
+        val player = MC.player ?: return false
+        val stack = player.mainHandItem
+        if (!player.isCreative || !stack.`is`(BPItems.LINKER) ||
+            PortalBuilderState.mode(stack) != PortalBuilderMode.GRAB_PLANE
+        ) return false
+        if (grabClickHeld) return true
+        grabClickHeld = MC.options.keyUse.isDown
+        if (player.isShiftKeyDown) {
+            open(stack)
+        } else {
+            val edit = currentGrab()
+            PacketSender.sendToServer(
+                BPPackets.PORTAL_BUILDER_MODE_PACKET.of(
+                    PortalBuilderModeRequest(
+                        PortalBuilderModeRequest.GRAB_PLANE_CLICK,
+                        edit?.distance ?: -1.0,
+                        grabSnap.ordinal
+                    )
+                )
+            )
+        }
+        return true
+    }
+
+    private fun currentGrab(): GrabEdit? {
+        val player = MC.player ?: return null
+        val level = MC.level ?: return null
+        val stack = player.mainHandItem
+        if (!player.isCreative || !stack.`is`(BPItems.LINKER) ||
+            PortalBuilderState.mode(stack) != PortalBuilderMode.GRAB_PLANE
+        ) return null
+        val selection = PortalBuilderState.selected(stack)?.takeIf {
+            it.dim == level.dimension().location().toString()
+        } ?: return null
+        return editFor(level, player.inventory.selected, selection)
+    }
+
+    private fun editFor(level: ClientLevel, slot: Int, selection: PortalBuilderState.Selection): GrabEdit? {
+        val grip = selection.grab ?: return null
+        grabEdit?.let { if (it.level === level && it.slot == slot && it.selection == selection) return it }
+        return GrabEdit(level, slot, selection, grip.distance).also { grabEdit = it }
+    }
+
+    @JvmStatic
+    fun scrollGrabbedPlane(vertical: Double): Boolean {
+        if (MC.screen != null || !vertical.isFinite() || vertical == 0.0) return false
+
+        val edit = currentGrab() ?: return false
+
+        if (Screen.hasControlDown()) {
+            edit.snapScroll += vertical
+            val steps = edit.snapScroll.toInt()
+
+            if (steps != 0) {
+                grabSnap = grabSnap.cycle(steps)
+                edit.snapScroll -= steps
+            }
+        } else {
+            edit.snapScroll = 0.0
+            edit.distance = PortalBuilderGrab.scrollDistance(edit.distance, vertical, MC.options.keyShift.isDown)
+        }
+
+        return true
     }
 
     @JvmStatic
     fun clearSelection() {
-        PacketSender.sendToServer(BPPackets.PORTAL_BUILDER_MODE_PACKET.of(
-            PortalBuilderModeRequest(PortalBuilderModeRequest.CLEAR_SELECTION)
-        ))
+        grabEdit = null
+        PacketSender.sendToServer(
+            BPPackets.PORTAL_BUILDER_MODE_PACKET.of(
+                PortalBuilderModeRequest(PortalBuilderModeRequest.CLEAR_SELECTION)
+            )
+        )
     }
 
     @JvmStatic
@@ -89,6 +184,9 @@ object PortalBuilderClient {
                 if (corner) "Choose the opposite corner of the $end" else "Choose the first corner of the $end"
             }
 
+            PortalBuilderMode.GRAB_PLANE -> if (!corner) "Right-click a portal plane or controller"
+            else "Right-click to place · Left-click to cancel"
+
             PortalBuilderMode.LINK -> if (selected == null) "Choose the first controller" else "Choose the other controller"
 
             PortalBuilderMode.MOVE_CONTROLLER, PortalBuilderMode.COPY ->
@@ -103,17 +201,27 @@ object PortalBuilderClient {
         }
 
         val pairSize = pair?.let { expectedSize(player.clientLevel, it) }?.let { " · ${it.label()}" }.orEmpty()
-        val title = if (mode == PortalBuilderMode.CREATE_PAIR && pair != null) "Create pair · 1 of 2 placed$pairSize" else mode.label
+        val title =
+            if (mode == PortalBuilderMode.CREATE_PAIR && pair != null) "Create pair · 1 of 2 placed$pairSize" else mode.label
         val main = "$title · $next"
         val font = MC.font
         val maxWidth = (graphics.guiWidth() - 12).coerceAtLeast(0)
         val x = graphics.guiWidth() / 2
-        val y = (graphics.guiHeight() - 90).coerceAtLeast(4)
+        val offset = if (mode == PortalBuilderMode.GRAB_PLANE && corner) 112 else 90
+        val y = (graphics.guiHeight() - offset).coerceAtLeast(4)
 
         graphics.drawCenteredString(font, font.plainSubstrByWidth(main, maxWidth), x, y, 0xFFFFFF)
-        previewStatus?.let {
-            graphics.drawCenteredString(font, font.plainSubstrByWidth(it.text, maxWidth), x, y + 11,
-                if (it.invalid) 0xFFB36B else 0xB5F5BE)
+
+        if (mode == PortalBuilderMode.GRAB_PLANE && corner) {
+            val controls = "Scroll: distance · Shift + scroll: fine · Ctrl + scroll: snap"
+            graphics.drawCenteredString(font, font.plainSubstrByWidth(controls, maxWidth), x, y + 22, 0xD0D0D0)
+        }
+
+        previewStatus?.let { (val text, val invalid) ->
+            graphics.drawCenteredString(
+                font, font.plainSubstrByWidth(text, maxWidth), x, y + 11,
+                if (invalid) 0xFFB36B else 0xB5F5BE
+            )
         }
     }
 
@@ -138,6 +246,29 @@ object PortalBuilderClient {
         val dim = level.dimension().location().toString()
         val selected = PortalBuilderState.selected(stack)?.takeIf { it.dim == dim }
         val pair = PortalBuilderState.pair(stack)
+        if (mode == PortalBuilderMode.GRAB_PLANE) {
+            val selection = selected ?: return
+            val edit = editFor(level, player.inventory.selected, selection) ?: return
+            val grip = selection.grab?.copy(distance = edit.distance) ?: return
+            if (!level.isLoaded(selection.pos)) return
+            val portal = level.getBlockEntity(selection.pos) as? PortalControllerBlockEntity ?: return
+            val partialTick = MC.gameRenderer.mainCamera.partialTickTime
+            val placement = PortalBuilderGrab.placement(
+                portal, grip, player.getEyePosition(partialTick),
+                player.getViewVector(partialTick), grabSnap
+            )
+            val valid = PortalBuilderGrab.canMove(portal) && placement.withinLimits(level)
+            val settings = "Distance ${"%.2f".format(Locale.ROOT, edit.distance)} · Snap ${grabSnap.label}"
+            previewStatus = PreviewStatus(if (valid) settings else "$settings · Invalid position", !valid)
+            val cam = MC.gameRenderer.mainCamera.position
+            val lines = buffers.getBuffer(RenderType.lines())
+            poseStack.pushPose()
+            poseStack.translate(-cam.x, -cam.y, -cam.z)
+            drawPlane(poseStack, lines, placement.plane, if (valid) 0.25f else 1f, if (valid) 1f else 0.25f)
+            poseStack.popPose()
+            buffers.endBatch(RenderType.lines())
+            return
+        }
         val creating = mode == PortalBuilderMode.CREATE || mode == PortalBuilderMode.CREATE_PAIR
         val hit = MC.hitResult as? BlockHitResult
 
@@ -154,12 +285,14 @@ object PortalBuilderClient {
         selected?.let { LevelRenderer.renderLineBox(poseStack, lines, AABB(it.pos).inflate(0.01), 0.2f, 0.9f, 1f, 1f) }
 
         if (target != null) {
-            val (pos, face) = target
+            val [pos, face] = target
             if (creating || mode == PortalBuilderMode.OPENING) {
-                val front = if (mode == PortalBuilderMode.OPENING) Direction.getNearest(player.lookAngle).opposite else face
+                val front =
+                    if (mode == PortalBuilderMode.OPENING) Direction.getNearest(player.lookAngle).opposite else face
                 val orientation = if (creating && selected != null) selected.orientation
-                    else PortalBuilderSelection.orientation(front, player.direction)
-                val nextKey = PreviewKey(level, mode, selected, pos, orientation.front, orientation.top, level.gameTime / 5)
+                else PortalBuilderSelection.orientation(front, player.direction)
+                val nextKey =
+                    PreviewKey(level, mode, selected, pos, orientation.front, orientation.top, level.gameTime / 5)
 
                 if (key != nextKey) {
                     key = nextKey
@@ -178,18 +311,24 @@ object PortalBuilderClient {
                     val matches = expected == null || expected.matches(candidate.shape)
                     val valid = emptyAnchor && matches
 
-                    previewStatus = PreviewStatus(when {
-                        !emptyAnchor -> "Controller needs air at ${candidate.pos.toShortString()}"
-                        expected != null && !matches -> "Exit must match the ${expected.label()} entrance"
-                        else -> "${candidate.size.label()} · ${if (candidate.backed) "Wall-backed" else "Freestanding"}"
-                    }, !valid)
+                    previewStatus = PreviewStatus(
+                        when {
+                            !emptyAnchor -> "Controller needs air at ${candidate.pos.toShortString()}"
+                            expected != null && !matches -> "Exit must match the ${expected.label()} entrance"
+                            else -> "${candidate.size.label()} · ${if (candidate.backed) "Wall-backed" else "Freestanding"}"
+                        }, !valid
+                    )
 
                     val plane = PortalPlane(candidate.box(), candidate.orientation.front.axis)
 
-                    LevelRenderer.renderLineBox(poseStack, lines, plane.quadBox,
-                        if (valid) 0.25f else 1f, if (valid) 1f else 0.25f, 0.35f, 1f)
-                    LevelRenderer.renderLineBox(poseStack, lines, AABB(candidate.pos).inflate(0.025),
-                        1f, if (emptyAnchor) 0.55f else 0.2f, 0.15f, 1f)
+                    LevelRenderer.renderLineBox(
+                        poseStack, lines, plane.quadBox,
+                        if (valid) 0.25f else 1f, if (valid) 1f else 0.25f, 0.35f, 1f
+                    )
+                    LevelRenderer.renderLineBox(
+                        poseStack, lines, AABB(candidate.pos).inflate(0.025),
+                        1f, if (emptyAnchor) 0.55f else 0.2f, 0.15f, 1f
+                    )
                 } else {
                     if (mode == PortalBuilderMode.OPENING || selected != null) {
                         previewStatus = PreviewStatus("Aim at a clear rectangular opening (up to 32 × 32)", true)
@@ -198,7 +337,15 @@ object PortalBuilderClient {
                 }
             } else if (selected != null && (mode == PortalBuilderMode.MOVE_CONTROLLER || mode == PortalBuilderMode.COPY)) {
                 val valid = level.isLoaded(pos) && level.getBlockState(pos).isAir
-                LevelRenderer.renderLineBox(poseStack, lines, AABB(pos).inflate(0.025), if (valid) 0.2f else 1f, if (valid) 1f else 0.2f, 0.2f, 1f)
+                LevelRenderer.renderLineBox(
+                    poseStack,
+                    lines,
+                    AABB(pos).inflate(0.025),
+                    if (valid) 0.2f else 1f,
+                    if (valid) 1f else 0.2f,
+                    0.2f,
+                    1f
+                )
             }
         } else if (creating && selected != null) {
             previewStatus = PreviewStatus("Aim at the plane of the first corner", true)
@@ -207,4 +354,35 @@ object PortalBuilderClient {
         poseStack.popPose()
         buffers.endBatch(RenderType.lines())
     }
+
+    private fun drawPlane(pose: PoseStack, lines: VertexConsumer, plane: PortalPlane, red: Float, green: Float) {
+        val corners = plane.corners
+        val matrix = pose.last()
+
+        for (i in corners.indices) {
+            val from = corners[i]
+            val to = corners[(i + 1) % corners.size]
+            val delta = to.subtract(from)
+
+            if (delta.lengthSqr() < 1e-12) continue
+
+            val normal = Vector3f(delta.x.toFloat(), delta.y.toFloat(), delta.z.toFloat()).normalize()
+
+            for (p in listOf(from, to)) {
+                lines.addVertex(matrix, p.x.toFloat(), p.y.toFloat(), p.z.toFloat())
+                    .setColor(red, green, 0.35f, 1f).setNormal(matrix, normal.x, normal.y, normal.z)
+            }
+        }
+
+        if (!plane.hasArea) LevelRenderer.renderLineBox(
+            pose,
+            lines,
+            plane.quadBox.inflate(0.025),
+            red,
+            green,
+            0.35f,
+            1f
+        )
+    }
+
 }

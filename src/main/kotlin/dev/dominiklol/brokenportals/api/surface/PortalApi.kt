@@ -100,6 +100,9 @@ object PortalApi {
     @JvmStatic
     fun isPassThrough(portal: PortalControllerBlockEntity): Boolean = portal.passThrough
 
+    @JvmStatic
+    fun hasOrientedCollision(portal: PortalControllerBlockEntity): Boolean = portal.orientedCollision
+
     /** Reads the visibility setting independently of exit-only mode. */
     @JvmStatic
     fun isVisible(portal: PortalControllerBlockEntity): Boolean = !portal.noRender
@@ -701,6 +704,10 @@ object PortalApi {
             val portal = result.value
             setPassThrough(portal, backed || source.passThrough)
             setThicknessBox(portal, source.thicknessBox)
+            setOrientedCollision(portal, source.orientedCollision)
+            portal.obbRotation = source.obbRotation
+            portal.rotateAperture = source.rotateAperture
+            portal.markChanged()
             setVisible(portal, !source.noRender)
             setRenderingOptions(portal, source.noSelfRender, source.interpolateGeometry)
             if (!backed) setPlaneOffset(portal, source.planeOffset)
@@ -1059,6 +1066,24 @@ object PortalApi {
     }
 
     @JvmStatic
+    fun rotation(portal: PortalControllerBlockEntity): PortalRotation = portal.obbRotation
+
+    @JvmStatic
+    fun setRotation(portal: PortalControllerBlockEntity, rotation: PortalRotation): PortalResult<Unit> {
+        portal.level?.let(::requireServerThread)
+        if (!rotation.pitch.isFinite() || !rotation.yaw.isFinite() || !rotation.roll.isFinite())
+            return err(PortalFailure.INVALID_ORIENTATION)
+        portal.rotateAperture = true
+        portal.orientedCollision = true
+        portal.obbRotation = rotation
+        portal.markChanged()
+        val partner = portal.partner()
+        partner?.markChanged()
+        refreshViewers(*listOfNotNull(portal, partner).toTypedArray())
+        return PortalResult.Ok(Unit)
+    }
+
+    @JvmStatic
     fun setRoll(portal: PortalControllerBlockEntity, roll: Float): PortalResult<Unit> {
         portal.level?.let(::requireServerThread)
         val old = portal.roll
@@ -1090,6 +1115,15 @@ object PortalApi {
         portal.level?.let(::requireServerThread)
         if (portal.passThrough == passThrough) return
         portal.passThrough = passThrough
+        portal.markChanged()
+    }
+
+    /** Enable exact cross-portal block collision for non-axis-aligned transforms. */
+    @JvmStatic
+    fun setOrientedCollision(portal: PortalControllerBlockEntity, enabled: Boolean) {
+        portal.level?.let(::requireServerThread)
+        if (portal.orientedCollision == enabled) return
+        portal.orientedCollision = enabled
         portal.markChanged()
     }
 

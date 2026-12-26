@@ -66,7 +66,10 @@ object PortalGeometryInterpolation {
     internal data class PairTwist(val entry: Twist, val exit: Twist)
 
     internal fun createPair(entry: PortalPlane, exit: PortalPlane, transform: PortalTransform): PairTwist? {
+        if (entry.oriented || exit.oriented) return null
+
         if (!minRoll.isFinite() || !maxRoll.isFinite() || !distance.isFinite()) return null
+
         val lo = minRoll.coerceIn(0f, 179f).toDouble()
         val hi = maxRoll.coerceIn(0f, 179f).toDouble()
 

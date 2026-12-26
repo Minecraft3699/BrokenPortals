@@ -67,6 +67,7 @@ object PortalActionServer {
             ActionMove(
                 be.doRoll, be.roll, be.doRight, be.right, be.doUp, be.up, be.doFront, be.front, be.relative, be.partnerToo,
                 be.continuous, be.single, be.doWidth, be.width, be.doHeight, be.height,
+                be.doPitch, be.pitch, be.doYaw, be.yaw,
             ),
             ActionTiming(be.seconds, be.easeType, be.easeMode),
             ActionSound(be.sound != null, be.sound?.toString() ?: "", be.soundVolume.toDouble(), be.soundPitch.toDouble()),
@@ -230,6 +231,8 @@ object PortalActionServer {
         val shiftMax = if (rate) PortalActionBlockEntity.MAX_SHIFT_RATE else shift
 
         be.doRoll = doRoll; be.roll = roll.finite(0.0).coerceIn(-rollMax, rollMax)
+        be.doPitch = c.move.doPitch; be.pitch = c.move.pitch.finite(0.0).coerceIn(-rollMax, rollMax)
+        be.doYaw = c.move.doYaw; be.yaw = c.move.yaw.finite(0.0).coerceIn(-rollMax, rollMax)
         be.doRight = doRight; be.right = right.finite(0.0).coerceIn(-shiftMax, shiftMax)
         be.doUp = doUp; be.up = up.finite(0.0).coerceIn(-shiftMax, shiftMax)
         be.doFront = doFront; be.front = front.finite(0.0).coerceIn(-shiftMax, shiftMax)
@@ -250,6 +253,8 @@ object PortalActionServer {
             c.loop.front.finite(0.0).coerceIn(-shift, shift),
             if (be.doWidth && looping) c.loop.width.finite(0.0).coerceIn(sizeMin, sizeMax) else c.loop.width.finite(0.0).coerceIn(-PortalEditorServer.MAX_SIZE, PortalEditorServer.MAX_SIZE),
             if (be.doHeight && looping) c.loop.height.finite(0.0).coerceIn(sizeMin, sizeMax) else c.loop.height.finite(0.0).coerceIn(-PortalEditorServer.MAX_SIZE, PortalEditorServer.MAX_SIZE),
+            c.loop.pitch.finite(0.0).coerceIn(-3600.0, 3600.0),
+            c.loop.yaw.finite(0.0).coerceIn(-3600.0, 3600.0),
         )
 
         be.seconds = c.timing.seconds.finite(1.0).coerceIn(0.0, PortalActionBlockEntity.MAX_SECONDS)
@@ -288,6 +293,8 @@ object PortalActionServer {
         val parts = buildList {
             fun value(start: Double, end: Double) = if (looping) "${sign(start)} → ${sign(end)}" else sign(end)
             if (be.doRoll) add("roll ${value(be.loop.roll, be.roll)}°$unit")
+            if (be.doPitch) add("pitch ${value(be.loop.pitch, be.pitch)}°$unit")
+            if (be.doYaw) add("yaw ${value(be.loop.yaw, be.yaw)}°$unit")
             if (be.doRight) add("right ${value(be.loop.right, be.right)}$unit")
             if (be.doUp) add("up ${value(be.loop.up, be.up)}$unit")
             if (be.doFront) add("front ${value(be.loop.front, be.front)}$unit")
@@ -336,7 +343,7 @@ object PortalActionServer {
                 } else {
                     out += StatusLine.ok("Targets the controller at $where")
                     val sh = c.shift
-                    out += StatusLine.info("It's at roll ${fmt(c.roll.toDouble())}°, shift right ${fmt(sh.x)}, up ${fmt(sh.y)}, front ${fmt(sh.z)}")
+                    out += StatusLine.info("It's at pitch ${fmt(c.obbRotation.pitch.toDouble())}°, yaw ${fmt(c.obbRotation.yaw.toDouble())}°, roll ${fmt(c.roll.toDouble())}°, shift right ${fmt(sh.x)}, up ${fmt(sh.y)}, front ${fmt(sh.z)}")
 
                     val mine = c.layers.count { it.owner == be.owner }
                     val others = c.layers.size - mine

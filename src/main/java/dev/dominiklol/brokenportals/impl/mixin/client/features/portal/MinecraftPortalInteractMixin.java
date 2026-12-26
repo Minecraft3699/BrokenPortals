@@ -49,6 +49,7 @@ public abstract class MinecraftPortalInteractMixin {
 
     @WrapMethod(method = "startUseItem")
     private void bp$startUseItem(Operation<Void> original) {
+        if (PortalBuilderClient.tryGrabPlane()) return;
         PortalInteraction.aroundInput("use", original::call);
     }
 

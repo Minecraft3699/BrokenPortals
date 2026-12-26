@@ -15,12 +15,23 @@ internal object PortalMovement {
         private val box: AABB,
         private val shapes: List<VoxelShape>,
         private val transform: PortalTransform? = null,
+        private val oriented: List<PortalCollisionObstacle> = emptyList(),
     ) {
         private val right = transform?.direction(Direction.EAST) ?: Direction.EAST
         private val up = transform?.direction(Direction.UP) ?: Direction.UP
         private val forward = transform?.direction(Direction.SOUTH) ?: Direction.SOUTH
 
         fun limit(axis: Direction.Axis, offset: Vec3, distance: Double, sweep: Vec3?): Double {
+            if (oriented.isNotEmpty()) {
+                val start = if (sweep != null) box.expandTowards(sweep) else box.move(offset)
+                var allowed = distance
+                for (obstacle in oriented) {
+                    allowed = obstacle.limit(start, axis, allowed)
+                    if (abs(allowed) < EPS) return 0.0
+                }
+                return allowed
+            }
+
             val direction = when (axis) {
                 Direction.Axis.X -> right
                 Direction.Axis.Y -> up

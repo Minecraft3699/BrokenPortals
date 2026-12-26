@@ -8,6 +8,7 @@ import net.minecraft.core.component.DataComponents
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.component.CustomData
+import net.minecraft.world.phys.Vec3
 import kotlin.math.abs
 
 internal object PortalBuilderState {
@@ -21,6 +22,7 @@ internal object PortalBuilderState {
         val dim: String,
         val orientation: PortalOrientation,
         val size: OpeningSize? = null,
+        val grab: PortalBuilderGrab.Grip? = null,
     )
 
     data class OpeningSize(val width: Double, val height: Double) {
@@ -73,7 +75,15 @@ internal object PortalBuilderState {
         val width = tag.getDouble("width")
         val height = tag.getDouble("height")
         val size = if (width > 0 && height > 0 && width.isFinite() && height.isFinite()) OpeningSize(width, height) else null
-        return Selection(BlockPos.of(tag.getLong("pos")), tag.getString("dim"), orientation, size)
+        val grab = if (tag.contains("grabDistance")) {
+            val distance = tag.getDouble("grabDistance")
+            val offset = Vec3(tag.getDouble("grabX"), tag.getDouble("grabY"), tag.getDouble("grabZ"))
+            if (distance in 0.0..PortalBuilderGrab.REACH &&
+                offset.x.isFinite() && offset.y.isFinite() && offset.z.isFinite()) {
+                PortalBuilderGrab.Grip(distance, offset)
+            } else null
+        } else null
+        return Selection(BlockPos.of(tag.getLong("pos")), tag.getString("dim"), orientation, size, grab)
     }
 
     private fun write(stack: ItemStack, key: String, value: Selection?) {
@@ -84,6 +94,12 @@ internal object PortalBuilderState {
                 putString("dim", value.dim)
                 putInt("front", value.orientation.front.get3DDataValue())
                 putInt("top", value.orientation.top.get3DDataValue())
+                value.grab?.let {
+                    putDouble("grabDistance", it.distance)
+                    putDouble("grabX", it.offset.x)
+                    putDouble("grabY", it.offset.y)
+                    putDouble("grabZ", it.offset.z)
+                }
                 value.size?.let {
                     putDouble("width", it.width)
                     putDouble("height", it.height)

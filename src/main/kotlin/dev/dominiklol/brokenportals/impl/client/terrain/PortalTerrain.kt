@@ -6,7 +6,6 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.LevelRenderer
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.core.BlockPos
-import net.minecraft.core.Direction
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import net.thebrokenscript.brokencore.api.platform.PlatformUtil
@@ -25,14 +24,7 @@ interface PortalTerrain {
         val minY: Float,
         val maxY: Float,
     ) {
-        fun focus(camera: Vec3): Vec3 {
-            val box = exit.box
-            return Vec3(
-                if (exit.axis == Direction.Axis.X) exit.center.x else camera.x.coerceIn(box.minX, box.maxX),
-                if (exit.axis == Direction.Axis.Y) exit.center.y else camera.y.coerceIn(box.minY, box.maxY),
-                if (exit.axis == Direction.Axis.Z) exit.center.z else camera.z.coerceIn(box.minZ, box.maxZ),
-            )
-        }
+        fun focus(camera: Vec3): Vec3 = exit.closestOnPlane(camera)
     }
 
     fun prepare(lr: LevelRenderer, level: ClientLevel, vPos: Vec3, warmFrustum: Frustum, twistBounds: AABB? = null): Any?

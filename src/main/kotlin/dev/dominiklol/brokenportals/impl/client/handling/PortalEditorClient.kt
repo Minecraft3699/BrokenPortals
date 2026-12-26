@@ -97,10 +97,18 @@ object PortalEditorClient {
 
         poseStack.pushPose()
         poseStack.translate(-cam.x, -cam.y, -cam.z)
-        box?.let { LevelRenderer.renderLineBox(poseStack, lines, it, 1f, 0.85f, 0.2f, 1f) }
+        val plane = screen.previewPlane()
+        if (plane?.oriented == true) {
+            val corners = plane.corners
+            for (i in corners.indices) {
+                val a = corners[i]
+                val delta = corners[(i + 1) % corners.size].subtract(a)
+                line(poseStack, lines, a, Vector3f(delta.x.toFloat(), delta.y.toFloat(), delta.z.toFloat()), 1f, 0.85f, 0.2f)
+            }
+        } else box?.let { LevelRenderer.renderLineBox(poseStack, lines, it, 1f, 0.85f, 0.2f, 1f) }
         screen.previewThicknessBox()?.let { LevelRenderer.renderLineBox(poseStack, lines, it, 0.25f, 1f, 0.35f, 1f) }
         partner?.let { LevelRenderer.renderLineBox(poseStack, lines, it, 0.25f, 0.9f, 1f, 1f) }
-        if (box != null) screen.previewOrientation()?.let { renderRoll(poseStack, lines, box, it.front, it.top, screen.previewRoll()) }
+        if (box != null && plane?.oriented != true) screen.previewOrientation()?.let { renderRoll(poseStack, lines, box, it.front, it.top, screen.previewRoll()) }
         poseStack.popPose()
 
         buffers.endBatch(RenderType.lines())

@@ -16,7 +16,6 @@ import net.minecraft.client.renderer.chunk.RenderRegionCache
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.core.BlockPos
-import net.minecraft.core.Direction
 import net.minecraft.core.SectionPos
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.phys.AABB
@@ -115,8 +114,8 @@ object VanillaTerrain : PortalTerrain {
         val face = ObjectArrayList<SectionRenderDispatcher.RenderSection>()
         val camSide = exit?.signedDistance(vPos) ?: 0.0
         for (s in warm) {
-            if (camSide != 0.0 && behindExit(s.origin, exit!!, camSide)) continue
             val bounds = box(s.origin)
+            if (exit != null && camSide != 0.0 && behindExit(bounds, exit, camSide)) continue
             if (faceFrustum.isVisible(bounds) || twistBounds?.intersects(bounds) == true) face.add(s)
         }
 
@@ -277,14 +276,10 @@ object VanillaTerrain : PortalTerrain {
         return true
     }
 
-    private fun behindExit(o: BlockPos, exit: PortalPlane, camSide: Double): Boolean {
-        val min = when (exit.axis) {
-            Direction.Axis.X -> o.x
-            Direction.Axis.Y -> o.y
-            Direction.Axis.Z -> o.z
-        }.toDouble()
+    private fun behindExit(bounds: AABB, exit: PortalPlane, camSide: Double): Boolean {
+        if (exit.oriented) return exit.entirelyOnSide(bounds, camSide, 1e-4)
         val plane = exit.center.get(exit.axis)
-        return if (camSide > 0.0) min >= plane else min + 16.0 <= plane
+        return if (camSide > 0.0) bounds.min(exit.axis) >= plane else bounds.max(exit.axis) <= plane
     }
 
     private fun box(o: BlockPos) = AABB(o.x.toDouble(), o.y.toDouble(), o.z.toDouble(), o.x + 16.0, o.y + 16.0, o.z + 16.0)

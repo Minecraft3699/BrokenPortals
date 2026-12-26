@@ -99,7 +99,7 @@ internal object PortalMobAi {
 
     private fun usable(portal: PortalControllerBlockEntity): Boolean =
         portal.boxReady && !portal.isRemoved && !portal.isInfinite && !portal.animating &&
-            portal.roll == 0f && portal.portalAxis != Direction.Axis.Y
+            !portal.portalPlane.oriented && portal.roll == 0f && portal.portalAxis != Direction.Axis.Y
 
     private fun doorway(level: ServerLevel, entry: PortalControllerBlockEntity): Doorway? {
         if (!entry.mobVision || !entry.shouldRender || !usable(entry) || entry.linkMode != PortalLinkMode.PAIR) return null

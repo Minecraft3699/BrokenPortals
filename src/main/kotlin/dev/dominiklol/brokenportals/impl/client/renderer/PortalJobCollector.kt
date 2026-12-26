@@ -568,7 +568,7 @@ internal class PortalJobCollector {
 
             val transform = p.transform
             val planeB = localPlane(p.planeB, transform.point(view.pos))
-            val job = Job(p.a, p.b, planeA, planeB, transform, c.dist, p.world, priority, p.mirror)
+            val job = Job(p.a, p.b, planeA, planeB, transform, p.world, priority, p.mirror)
 
             if (projection != null) {
                 job.projectedIn = view
@@ -622,7 +622,7 @@ internal class PortalJobCollector {
             if (plane.crosses(from, to)) return true
             if (!isWallPlane(plane)) return false
 
-            val speed = dir.get(plane.axis)
+            val speed = dir.dot(plane.normal)
 
             if (abs(speed) < 1e-12) return false
 
@@ -662,7 +662,7 @@ internal class PortalJobCollector {
         }
 
         val projectedCandidates = if (cameraYaw == null) candidates else {
-            val [wallPortals, floorAndCeilingPortals] = candidates.partition { it.plane.axis != Direction.Axis.Y }
+            val [wallPortals, floorAndCeilingPortals] = candidates.partition { !it.plane.oriented && it.plane.axis != Direction.Axis.Y }
             if (wallPortals.isNotEmpty()) {
                 val heading = Vec3.directionFromRotation(0f, cameraYaw)
                 for (direction in PRIORITY_COMPASS) {
@@ -695,7 +695,7 @@ internal class PortalJobCollector {
     private fun visiblePart(
         level: ClientLevel, plane: PortalPlane, view: View, mainRenderer: LevelRenderer?,
     ): PortalPlane? {
-        if (lateralSize(plane) <= TILE_MIN_SIZE) return plane
+        if (plane.oriented || lateralSize(plane) <= TILE_MIN_SIZE) return plane
 
         val axis = plane.axis
         val [ua, va] = OTHER_AXES.getValue(axis)
@@ -796,7 +796,7 @@ internal class PortalJobCollector {
             if (axis == plane.axis) continue
             val i = axis.ordinal
             if (highs[i] - lows[i] <= limit) continue
-            val c = floor(around.get(axis) / LOCAL_PLANE_SNAP) * LOCAL_PLANE_SNAP
+            val c = floor(plane.toLocal(around).get(axis) / LOCAL_PLANE_SNAP) * LOCAL_PLANE_SNAP
             val lo = max(lows[i], c - r)
             val hi = min(highs[i], c + r)
             if (lo >= hi) continue
@@ -804,10 +804,12 @@ internal class PortalJobCollector {
             highs[i] = hi
             changed = true
         }
-        return if (changed) PortalPlane(
-            AABB(lows[0], lows[1], lows[2], highs[0], highs[1], highs[2]),
-            plane.axis
-        ) else plane
+
+        if (!changed) return plane
+
+        val trimmed = AABB(lows[0], lows[1], lows[2], highs[0], highs[1], highs[2])
+
+        return PortalPlane(trimmed.move(plane.toWorld(trimmed.center).subtract(trimmed.center)), plane.axis, plane.frame)
     }
 
     private fun quadsClash(a: PortalPlane, b: PortalPlane): Boolean {

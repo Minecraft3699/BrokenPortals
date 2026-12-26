@@ -33,6 +33,8 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
     private var areaIndex = 0
     private var targetDim = ""
     private var doRoll = false
+    private var doPitch = false
+    private var doYaw = false
     private var doRight = false
     private var doUp = false
     private var doFront = false
@@ -89,6 +91,8 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
         targetDim = target.dim
 
         doRoll = m.doRoll; text[ROLL] = fmt(m.roll)
+        doPitch = m.doPitch; text[PITCH] = fmt(m.pitch)
+        doYaw = m.doYaw; text[YAW] = fmt(m.yaw)
         doRight = m.doRight; text[RIGHT] = fmt(m.right)
         doUp = m.doUp; text[UP] = fmt(m.up)
         doFront = m.doFront; text[FRONT] = fmt(m.front)
@@ -102,6 +106,8 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
         loopEnabled = loop.enabled
         text[LOOP_SECONDS] = fmt(loop.seconds)
         text[START_ROLL] = fmt(loop.roll)
+        text[START_PITCH] = fmt(loop.pitch)
+        text[START_YAW] = fmt(loop.yaw)
         text[START_RIGHT] = fmt(loop.right)
         text[START_UP] = fmt(loop.up)
         text[START_FRONT] = fmt(loop.front)
@@ -130,12 +136,15 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
             val value = text[key]?.trim().orEmpty()
             return if (value.isEmpty()) fallback else value.toDoubleOrNull()?.takeIf { it.isFinite() }
         }
+
         val sx = number(SX, 3.0) ?: return null
         val sy = number(SY, 3.0) ?: return null
         val sz = number(SZ, 3.0) ?: return null
         if (sx <= 0.0 || sy <= 0.0 || sz <= 0.0) return null
-        return ActionBox(sx, sy, sz, number(OX, 0.0) ?: return null,
-            number(OY, 0.0) ?: return null, number(OZ, 0.0) ?: return null)
+        return ActionBox(
+            sx, sy, sz, number(OX, 0.0) ?: return null,
+            number(OY, 0.0) ?: return null, number(OZ, 0.0) ?: return null
+        )
     }
 
     private fun keepAreaEdit(): Boolean {
@@ -217,7 +226,7 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
     override fun header() = "Portal action ${pos.toShortString()}"
 
     override fun clientStatus(): List<StatusLine> = buildList {
-        if (!doRoll && !doRight && !doUp && !doFront && !doWidth && !doHeight && afterActions.isEmpty())
+        if (!doRoll && !doPitch && !doYaw && !doRight && !doUp && !doFront && !doWidth && !doHeight && afterActions.isEmpty())
             add(StatusLine.warn("Nothing to animate: tick a channel on the Motion tab"))
         if (!hasTarget) add(StatusLine.warn("No target controller (Target tab)"))
     }
@@ -347,7 +356,13 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
                 button("<", 0, 2, 22, choiceIndex > 0) { choiceIndex--; needsRebuild = true }
                 button(">", 26, 2, 22, choiceIndex + 1 < count) { choiceIndex++; needsRebuild = true }
                 hint(if (count == 0) label else "${choiceIndex + 1}/$count   $label", left + 56, row(2))
-                button(if (effect.actionBlock) "Add action" else "Add entrance", 0, 3, 114, count < ActionAfter.MAX_CHOICES) {
+                button(
+                    if (effect.actionBlock) "Add action" else "Add entrance",
+                    0,
+                    3,
+                    114,
+                    count < ActionAfter.MAX_CHOICES
+                ) {
                     PortalActionClient.startPostPick(this, effect.actionBlock)
                 }
                 button("Drop choice", 118, 3, 98, count > 0) {
@@ -422,17 +437,19 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
         if (effect.launches) addRenderableWidget(checkbox("Await completion", action.await, left, row(4)) { value ->
             edit { copy(await = value) }
         })
-        hint(when (effect) {
-            ActionPost.WAIT -> "20 ticks = 1 second. Maximum 12000 ticks."
-            ActionPost.CROSSING -> "Cross through the selected entrance. 0 waits indefinitely."
-            ActionPost.RESTORE -> "0 resets instantly. Uses the selected action’s easing."
-            ActionPost.SET_ENTRANCE -> "Pick entrances linked to one master. One pick sets a fixed route."
-            ActionPost.CLEAR_ENTRANCE -> "Player clears personal memory. Everyone clears all routes."
-            ActionPost.REARM -> "Allows the next trigger entry without undoing motion."
-            ActionPost.RANDOM -> "Picks a different action each time when possible."
-            ActionPost.CYCLE -> "Runs one choice per activation in the order added."
-            else -> if (continuous) "Runs when continuous motion stops" else "Steps run in order"
-        }, left, row(5))
+        hint(
+            when (effect) {
+                ActionPost.WAIT -> "20 ticks = 1 second. Maximum 12000 ticks."
+                ActionPost.CROSSING -> "Cross through the selected entrance. 0 waits indefinitely."
+                ActionPost.RESTORE -> "0 resets instantly. Uses the selected action’s easing."
+                ActionPost.SET_ENTRANCE -> "Pick entrances linked to one master. One pick sets a fixed route."
+                ActionPost.CLEAR_ENTRANCE -> "Player clears personal memory. Everyone clears all routes."
+                ActionPost.REARM -> "Allows the next trigger entry without undoing motion."
+                ActionPost.RANDOM -> "Picks a different action each time when possible."
+                ActionPost.CYCLE -> "Runs one choice per activation in the order added."
+                else -> if (continuous) "Runs when continuous motion stops" else "Steps run in order"
+            }, left, row(5)
+        )
     }
 
     private fun soundTab() {
@@ -484,7 +501,12 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
                 val id = matches.getOrNull(soundPage * 3 + i)
                 button.active = hasSound && id != null
                 button.visible = id != null || i == 0
-                button.message = Component.literal(if (id == null) "No matching sounds" else font.plainSubstrByWidth(id, PANEL_W - 12))
+                button.message = Component.literal(
+                    if (id == null) "No matching sounds" else font.plainSubstrByWidth(
+                        id,
+                        PANEL_W - 12
+                    )
+                )
                 button.tooltip = id?.let { Tooltip.create(Component.literal(it)) }
             }
             previous.active = hasSound && soundPage > 0
@@ -621,11 +643,13 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
             needsRebuild = true
         })
         addRenderableWidget(checkbox("Single", single, left + 110, y) { single = it })
-        hint(when {
-            looping -> "end values for the range"
-            continuous -> "values per second"
-            else -> "first trigger entry only"
-        }, left + 190, y)
+        hint(
+            when {
+                looping -> "end values for the range"
+                continuous -> "values per second"
+                else -> "first trigger entry only"
+            }, left + 190, y
+        )
 
         y = row(1)
         channel("Roll °$unit", doRoll, ROLL, left, y) { doRoll = it }
@@ -639,9 +663,14 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
         channel("Width$unit", doWidth, WIDTH, left, y) { doWidth = it }
         channel("Height$unit", doHeight, HEIGHT, left + 180, y) { doHeight = it }
         y = row(4)
+        channel("Pitch °$unit", doPitch, PITCH, left, y) { doPitch = it }
+        channel("Yaw °$unit", doYaw, YAW, left + 180, y) { doYaw = it }
+        y = row(5)
 
         addRenderableWidget(Button.builder(Component.literal("No motion")) {
             doRoll = false
+            doPitch = false
+            doYaw = false
             doRight = false
             doUp = false
             doFront = false
@@ -650,22 +679,12 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
             continuous = false
             loopEnabled = false
             needsRebuild = true
-        }.bounds(left, row(5), 98, 20).build())
-        hint("Run only the After list", left + 106, row(5))
+        }.bounds(left + 250, row(5), 100, 20).build())
 
         val rate = continuous && !looping
         addRenderableWidget(checkbox("Relative", relative || rate, left, y) { relative = it })
             .active = !rate
-        hint(
-            when {
-                rate -> "continuous always adds to the current value"
-                looping && relative -> "range offsets from the portal's starting pose"
-                looping -> "range uses exact values"
-                relative -> "adds to the current value"
-                else -> "moves to these exact values"
-            },
-            left + 110, y,
-        )
+        hint(if (rate || relative) "additive" else "exact values", left + 110, y)
     }
 
     private fun loopTab() {
@@ -675,13 +694,15 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
         }).active = continuous
         numberField("Cycle s", LOOP_SECONDS, left + 210, row(0), looping, labelW = 62, boxW = 70)
 
-        rangeRow("Roll °", doRoll, START_ROLL, ROLL, row(1))
-        rangeRow("Right", doRight, START_RIGHT, RIGHT, row(2))
-        rangeRow("Up", doUp, START_UP, UP, row(3))
-        rangeRow("Front", doFront, START_FRONT, FRONT, row(4))
-
-        sizeRangeRow("Width", doWidth, START_WIDTH, WIDTH, left, row(5))
-        sizeRangeRow("Height", doHeight, START_HEIGHT, HEIGHT, left + 180, row(5))
+        sizeRangeRow("Roll °", doRoll, START_ROLL, ROLL, left, row(1))
+        sizeRangeRow("Pitch °", doPitch, START_PITCH, PITCH, left + 180, row(1))
+        sizeRangeRow("Yaw °", doYaw, START_YAW, YAW, left, row(2))
+        sizeRangeRow("Right", doRight, START_RIGHT, RIGHT, left + 180, row(2))
+        sizeRangeRow("Up", doUp, START_UP, UP, left, row(3))
+        sizeRangeRow("Front", doFront, START_FRONT, FRONT, left + 180, row(3))
+        sizeRangeRow("Width", doWidth, START_WIDTH, WIDTH, left, row(4))
+        sizeRangeRow("Height", doHeight, START_HEIGHT, HEIGHT, left + 180, row(4))
+        hint("Each row goes from start to end before wrapping.", left, row(5))
     }
 
     private fun sizeRangeRow(label: String, enabled: Boolean, start: String, end: String, x: Int, y: Int) {
@@ -689,12 +710,6 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
         numberField("", start, x + 43, y, looping && enabled, labelW = 0, boxW = 58)
         hint("→", x + 104, y)
         numberField("", end, x + 116, y, looping && enabled, labelW = 0, boxW = 58)
-    }
-
-    private fun rangeRow(label: String, enabled: Boolean, start: String, end: String, y: Int) {
-        hint(label, left, y)
-        numberField("Start", start, left + 65, y, looping && enabled, labelW = 46, boxW = 75)
-        numberField("End", end, left + 205, y, looping && enabled, labelW = 42, boxW = 75)
     }
 
     private fun timingTab() {
@@ -738,13 +753,15 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
             Button.builder(Component.literal("Reset")) { reset() }.bounds(left + 64, y, 56, 20).build()
         )
         addRenderableWidget(
-            Button.builder(Component.literal("Apply + test")) { apply(test = true) }.bounds(left + 124, y, 84, 20).build()
+            Button.builder(Component.literal("Apply + test")) { apply(test = true) }.bounds(left + 124, y, 84, 20)
+                .build()
         )
         addRenderableWidget(
             Button.builder(Component.literal("Cancel")) { onClose() }.bounds(left + PANEL_W - 148, y, 64, 20).build()
         )
         addRenderableWidget(
-            Button.builder(Component.literal("Apply")) { apply(test = false) }.bounds(left + PANEL_W - 80, y, 80, 20).build()
+            Button.builder(Component.literal("Apply")) { apply(test = false) }.bounds(left + PANEL_W - 80, y, 80, 20)
+                .build()
         )
     }
 
@@ -796,6 +813,8 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
             relative, partner, continuous, single,
             doWidth, number(WIDTH, "Width", doWidth, 0.0) ?: return null,
             doHeight, number(HEIGHT, "Height", doHeight, 0.0) ?: return null,
+            doPitch, number(PITCH, "Pitch", doPitch, 0.0) ?: return null,
+            doYaw, number(YAW, "Yaw", doYaw, 0.0) ?: return null,
         )
         val seconds = number(SECONDS, "Seconds", true, 1.0) ?: return null
         if (seconds < 0.0) {
@@ -815,6 +834,8 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
             number(START_FRONT, "Start front", looping && doFront, 0.0) ?: return null,
             number(START_WIDTH, "Start width", looping && doWidth, 0.0) ?: return null,
             number(START_HEIGHT, "Start height", looping && doHeight, 0.0) ?: return null,
+            number(START_PITCH, "Start pitch", looping && doPitch, 0.0) ?: return null,
+            number(START_YAW, "Start yaw", looping && doYaw, 0.0) ?: return null,
         )
 
         val soundId = text[SOUND]?.trim().orEmpty()
@@ -870,12 +891,25 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
         private const val TAB_TIMING = 4
 
         private const val ACTION_NAME = "actionName"
-        private const val SX = "sx"; private const val SY = "sy"; private const val SZ = "sz"
-        private const val OX = "ox"; private const val OY = "oy"; private const val OZ = "oz"
-        private const val TX = "tx"; private const val TY = "ty"; private const val TZ = "tz"
-        private const val ROLL = "roll"; private const val RIGHT = "right"; private const val UP = "up"; private const val FRONT = "front"
+        private const val SX = "sx"
+        private const val SY = "sy"
+        private const val SZ = "sz"
+        private const val OX = "ox"
+        private const val OY = "oy"
+        private const val OZ = "oz"
+        private const val TX = "tx"
+        private const val TY = "ty"
+        private const val TZ = "tz"
+        private const val ROLL = "roll"
+        private const val RIGHT = "right"
+        private const val UP = "up"
+        private const val FRONT = "front"
         private const val SECONDS = "seconds"
         private const val LOOP_SECONDS = "loopSeconds"
+        private const val PITCH = "obbPitch"
+        private const val YAW = "obbYaw"
+        private const val START_PITCH = "startObbPitch"
+        private const val START_YAW = "startObbYaw"
         private const val START_ROLL = "startRoll"
         private const val START_RIGHT = "startRight"
         private const val START_UP = "startUp"
@@ -887,6 +921,8 @@ class PortalActionScreen(state: ActionState) : PortalTabbedScreen(Component.lite
 
         private const val TAB_SOUND = 5
         private const val TAB_AFTER = 6
-        private const val SOUND = "sound"; private const val SVOL = "svol"; private const val SPITCH = "spitch"
+        private const val SOUND = "sound"
+        private const val SVOL = "svol"
+        private const val SPITCH = "spitch"
     }
 }

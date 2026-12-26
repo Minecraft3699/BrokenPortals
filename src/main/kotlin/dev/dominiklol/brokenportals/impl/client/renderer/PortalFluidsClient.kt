@@ -44,7 +44,7 @@ object PortalFluidsClient {
         val next = IdentityHashMap<Level, List<PortalFluids.Opening>>()
         for (level in levels) {
             val list = ClientPortalRegistry.snapshot(level)
-                .filter { !it.isRemoved && it.linkedPos != null }
+                .filter { !it.isRemoved && it.linkedPos != null && !it.portalPlane.oriented }
                 .map { PortalFluids.Opening.of(it) }
             if (list.isNotEmpty()) next[level] = list
         }

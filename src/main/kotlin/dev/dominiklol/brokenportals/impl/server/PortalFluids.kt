@@ -40,7 +40,7 @@ object PortalFluids {
                 val plane = be.portalPlane
                 val c = plane.center.get(plane.axis)
                 val step = be.planeForward.axisDirection.step
-                val (pos, neg) = when (be.side) {
+                val [pos, neg] = when (be.side) {
                     PortalSide.BOTH -> true to true
                     PortalSide.FRONT -> (step > 0) to (step < 0)
                     PortalSide.BACK -> (step < 0) to (step > 0)
@@ -70,10 +70,10 @@ object PortalFluids {
     private fun build(level: ServerLevel): List<Face> {
         var out: MutableList<Face>? = null
         for (be in ServerPortalRegistry.of(level)) {
-            if (be.isRemoved || be.linkedPos == null) continue
+            if (be.isRemoved || be.linkedPos == null || be.portalPlane.oriented) continue
             val side = Opening.of(be)
             val plane = be.portalPlane.center.get(side.axis)
-            val partner = be.partner(level.server)
+            val partner = be.partner(level.server)?.takeUnless { it.portalPlane.oriented }
             val t = partner?.let { be.transformTo(it) }
             val face = if (partner != null && t != null) {
                 Face(side, !be.exitOnly, plane, partner.level, t, Opening.of(partner))

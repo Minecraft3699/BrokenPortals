@@ -38,6 +38,7 @@ internal object PortalOcclusionCuller {
         exit: PortalPlane,
         searchDistance: Float,
     ): Boolean {
+        if (exit.oriented) return false
         val t = viewport.transform
         val axis = exit.axis
         val plane = exit.center.get(axis)
@@ -88,7 +89,7 @@ internal object PortalOcclusionCuller {
 
         if (axis == Direction.Axis.Y && (seedCoord < level.minSection || seedCoord >= level.maxSection)) return true
 
-        val (ua, va) = when (axis) {
+        val [ua, va] = when (axis) {
             Direction.Axis.X -> Direction.Axis.Y to Direction.Axis.Z
             Direction.Axis.Y -> Direction.Axis.X to Direction.Axis.Z
             Direction.Axis.Z -> Direction.Axis.X to Direction.Axis.Y
@@ -114,11 +115,13 @@ internal object PortalOcclusionCuller {
             }
         }
 
+        var visited = false
         while (queue.isNotEmpty()) {
             val s = queue.removeFirst()
             if (!withinDistance(viewport, s, searchDistance) || !viewport.isBoxVisible(s.centerX, s.centerY, s.centerZ)) continue
 
             visitor.visit(s)
+            visited = true
 
             val seed = s in seeds
             var connections = when {
@@ -146,7 +149,7 @@ internal object PortalOcclusionCuller {
 
         incoming.clear()
         seeds.clear()
-        return true
+        return visited
     }
 
     private fun angleMask(viewport: Viewport, s: RenderSection): Long {

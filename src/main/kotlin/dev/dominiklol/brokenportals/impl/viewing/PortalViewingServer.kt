@@ -99,10 +99,10 @@ object PortalViewingServer {
     private fun isLookingAt(be: PortalControllerBlockEntity, eye: Vec3, look: Vec3, plane: PortalPlane): Boolean {
         val nLook = look.normalize()
         val w = plane.center.get(plane.axis)
-        val denom = nLook.get(plane.axis)
+        val denom = nLook.dot(plane.normal)
 
         if (abs(denom) > 1.0e-6) {
-            val t = (w - eye.get(plane.axis)) / denom
+            val t = -plane.signedDistance(eye) / denom
             if (t > 0.0) {
                 val hit = eye.add(nLook.scale(t))
                 val maxD = PortalViewingRules.MAX_DISTANCE
@@ -114,22 +114,24 @@ object PortalViewingServer {
             }
         }
 
-        val (ua, va) = when (plane.axis) {
+        val [ua, va] = when (plane.axis) {
             Direction.Axis.X -> Direction.Axis.Y to Direction.Axis.Z
             Direction.Axis.Y -> Direction.Axis.X to Direction.Axis.Z
             Direction.Axis.Z -> Direction.Axis.X to Direction.Axis.Y
         }
         val b = plane.box
 
+        val localEye = plane.toLocal(eye)
+        val localLook = plane.frame?.inverse(nLook) ?: nLook
         val span = PortalViewingRules.SAMPLE_SPAN
-        val uMin = if (be.isInfinite) max(b.min(ua), eye.get(ua) - span) else b.min(ua)
-        val uMax = if (be.isInfinite) min(b.max(ua), eye.get(ua) + span) else b.max(ua)
-        val vMin = if (be.isInfinite) max(b.min(va), eye.get(va) - span) else b.min(va)
-        val vMax = if (be.isInfinite) min(b.max(va), eye.get(va) + span) else b.max(va)
+        val uMin = if (be.isInfinite) max(b.min(ua), localEye.get(ua) - span) else b.min(ua)
+        val uMax = if (be.isInfinite) min(b.max(ua), localEye.get(ua) + span) else b.max(ua)
+        val vMin = if (be.isInfinite) max(b.min(va), localEye.get(va) - span) else b.min(va)
+        val vMax = if (be.isInfinite) min(b.max(va), localEye.get(va) + span) else b.max(va)
 
-        val relU = (eye.get(ua) + nLook.get(ua) * 8.0).coerceIn(uMin, uMax)
-        val relV = (eye.get(va) + nLook.get(va) * 8.0).coerceIn(vMin, vMax)
-        val target = PortalViewingRules.point(plane.axis, w, ua, relU, va, relV)
+        val relU = (localEye.get(ua) + localLook.get(ua) * 8.0).coerceIn(uMin, uMax)
+        val relV = (localEye.get(va) + localLook.get(va) * 8.0).coerceIn(vMin, vMax)
+        val target = plane.toWorld(PortalViewingRules.point(plane.axis, w, ua, relU, va, relV))
 
         val toTarget = target.subtract(eye)
         val lenSqr = toTarget.lengthSqr()

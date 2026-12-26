@@ -39,9 +39,11 @@ class PortalTransform(
     fun viewMatrix(view: Matrix4f): Matrix4f = Matrix4f(view).mul(toMatrix4f(mInv))
 
     fun rotationQuaternion(): Quaternionf {
-        val q = Quaterniond().setFromNormalized(m)
+        val q = rotationQuaternionDouble()
         return Quaternionf(q.x.toFloat(), q.y.toFloat(), q.z.toFloat(), q.w.toFloat())
     }
+
+    internal fun rotationQuaternionDouble(): Quaterniond = Quaterniond().setFromNormalized(m)
 
     fun rotateLook(yaw: Float, pitch: Float): Pair<Float, Float> {
         val f = lookVector(Vec3.directionFromRotation(pitch, yaw)).normalize()
@@ -62,7 +64,11 @@ class PortalTransform(
     companion object {
         internal fun reflection(plane: PortalPlane): PortalTransform {
             val n = plane.normal
-            val reflection = Matrix3d().scaling(1.0 - 2.0 * n.x * n.x, 1.0 - 2.0 * n.y * n.y, 1.0 - 2.0 * n.z * n.z)
+            val reflection = Matrix3d(
+                1.0 - 2.0*n.x*n.x, -2.0*n.y*n.x, -2.0*n.z*n.x,
+                -2.0*n.x*n.y, 1.0 - 2.0*n.y*n.y, -2.0*n.z*n.y,
+                -2.0*n.x*n.z, -2.0*n.y*n.z, 1.0 - 2.0*n.z*n.z
+            )
             return PortalTransform(reflection, plane.center, plane.center)
         }
 
@@ -104,6 +110,20 @@ class PortalTransform(
                 m = applyB.mul(m).mul(undoA)
             }
             return PortalTransform(m, boxA.center, boxB.center, base)   // CHANGED
+        }
+
+        internal fun betweenOriented(
+            boxA: AABB, a: PortalOrientation, rotationA: PortalRotation,
+            boxB: AABB, b: PortalOrientation, rotationB: PortalRotation,
+            axisA: Direction.Axis, axisB: Direction.Axis,
+            allowUnequalApertures: Boolean,
+        ): PortalTransform? {
+            val nominal = between(boxA, a, 0f, boxB, b, 0f, axisA, axisB, allowUnequalApertures) ?: return null
+            val base = nominal.m
+            val rotation = rotationB.matrix(b).mul(base).mul(rotationA.matrix(a).transpose())
+            val look = rotationB.copy(roll = 0f).matrix(b).mul(base)
+                .mul(rotationA.copy(roll = 0f).matrix(a).transpose())
+            return PortalTransform(rotation, boxA.center, boxB.center, look)
         }
 
         private fun normal(d: Direction) = Vector3d(d.stepX.toDouble(), d.stepY.toDouble(), d.stepZ.toDouble())

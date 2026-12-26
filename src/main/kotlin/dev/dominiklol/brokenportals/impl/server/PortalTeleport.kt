@@ -182,7 +182,7 @@ object PortalTeleport {
         if (!unbroken) return
 
         var crossings: MutableList<Crossing>? = null
-        PortalMotions.forEachMovingPortal(level) { portal, movement ->
+        PortalMotions.forEachMovingPortal(level, from) { portal, movement ->
             if (movement.lengthSqr() > MAX_PORTAL_STEP_SQR) return@forEachMovingPortal
             val hit = crossing(portal, from.add(movement), eye) ?: return@forEachMovingPortal
             val hits = crossings ?: ArrayList<Crossing>().also { crossings = it }
@@ -416,28 +416,30 @@ object PortalTeleport {
     fun fitIntoOpening(feet: Vec3, width: Double, height: Double, exit: PortalPlane): Vec3 {
         val half = width / 2.0
         val body = AABB(feet.x - half, feet.y, feet.z - half, feet.x + half, feet.y + height, feet.z + half)
-        var dx = 0.0
-        var dy = 0.0
-        var dz = 0.0
+        var correction = Vec3.ZERO
+
         for (axis in Direction.Axis.entries) {
             if (axis == exit.axis) continue
+
             val oMin = exit.box.min(axis)
             val oMax = exit.box.max(axis)
-            val bMin = body.min(axis)
-            val bMax = body.max(axis)
+            val basis = exit.basis(axis)
+            val center = exit.toLocal(body.center).get(axis)
+            val radius = (abs(basis.x) * body.xsize + abs(basis.y) * body.ysize + abs(basis.z) * body.zsize) * 0.5
+            val bMin = center - radius
+            val bMax = center + radius
+
             val shift = when {
                 bMax - bMin > oMax - oMin -> (oMin + oMax) / 2 - (bMin + bMax) / 2
                 bMin < oMin -> oMin - bMin + FIT_EPSILON
                 bMax > oMax -> oMax - bMax - FIT_EPSILON
                 else -> 0.0
             }
-            when (axis) {
-                Direction.Axis.X -> dx = shift
-                Direction.Axis.Y -> dy = shift
-                Direction.Axis.Z -> dz = shift
-            }
+
+            correction = correction.add(basis.scale(shift))
         }
-        return Vec3(dx, dy, dz)
+
+        return correction
     }
 
     private const val FIT_EPSILON = 1e-3
@@ -568,10 +570,8 @@ object PortalTeleport {
             return reject(player, request, "came from the closed side")
         }
 
-        val face = Direction.fromAxisAndDirection(
-            plane.axis,
-            if (entrySide < 0.0) Direction.AxisDirection.NEGATIVE else Direction.AxisDirection.POSITIVE
-        )
+        val n = plane.normal.scale(entrySide)
+        val face = Direction.getNearest(n.x.toFloat(), n.y.toFloat(), n.z.toFloat())
 
         if (BPEvents.PORTAL_TELEPORT.callCancelable(BPEvents.PortalTeleport(player, face, a, b))) {
             return reject(player, request, "cancelled by event")

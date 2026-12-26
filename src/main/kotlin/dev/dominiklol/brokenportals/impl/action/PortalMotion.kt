@@ -15,8 +15,9 @@ class PortalMotion(
     val easeMode: Int,
     val loop: LoopStart? = null,
     val size: Vec3 = Vec3.ZERO,
+    val tilt: Vec3 = Vec3.ZERO,
 ) {
-    data class LoopStart(val roll: Double, val shift: Vec3, val configKey: Int? = null, val size: Vec3 = Vec3.ZERO)
+    data class LoopStart(val roll: Double, val shift: Vec3, val configKey: Int? = null, val size: Vec3 = Vec3.ZERO, val tilt: Vec3 = Vec3.ZERO)
 
     internal val resizes = size != Vec3.ZERO || (loop?.size ?: Vec3.ZERO) != Vec3.ZERO
 
@@ -60,6 +61,15 @@ class PortalMotion(
         }
     }
 
+    fun tiltAt(time: Double): Vec3 {
+        val delta = tilt.scale(amount(time))
+        return when {
+            loop != null -> loop.tilt.add(delta)
+            continuous -> Vec3(delta.x % 360.0, delta.y % 360.0, 0.0)
+            else -> delta
+        }
+    }
+
     fun shiftAt(time: Double): Vec3 {
         val movement = shift.scale(amount(time))
         return loop?.shift?.add(movement) ?: movement
@@ -74,6 +84,7 @@ class PortalMotion(
         putLong("owner", owner)
         if (continuous) putBoolean("continuous", true)
         putDouble("roll", roll)
+        putDouble("pitch", tilt.x); putDouble("yaw", tilt.y)
         putDouble("r", shift.x); putDouble("u", shift.y); putDouble("f", shift.z)
         putDouble("width", size.x)
         putDouble("height", size.y)
@@ -81,9 +92,10 @@ class PortalMotion(
         putInt("duration", duration)
         putByte("ease", easeType.toByte())
         putByte("mode", easeMode.toByte())
-        loop?.let { (val roll1 = roll, val shift1 = shift, val configKey, val size1 = size) ->
+        loop?.let { (val roll1 = roll, val shift1 = shift, val configKey, val size1 = size, val tilt1 = tilt) ->
             put("loop", CompoundTag().apply {
                 putDouble("roll", roll1)
+                putDouble("pitch", tilt1.x); putDouble("yaw", tilt1.y)
                 putDouble("r", shift1.x)
                 putDouble("u", shift1.y)
                 putDouble("f", shift1.z)
@@ -107,9 +119,11 @@ class PortalMotion(
             tag.getCompound("loop").takeIf { tag.contains("loop", Tag.TAG_COMPOUND.toInt()) }?.let { loop ->
                 LoopStart(loop.getDouble("roll"), Vec3(loop.getDouble("r"), loop.getDouble("u"), loop.getDouble("f")),
                     if (loop.contains("configKey")) loop.getInt("configKey") else null,
-                    Vec3(loop.getDouble("width"), loop.getDouble("height"), 0.0))
+                    Vec3(loop.getDouble("width"), loop.getDouble("height"), 0.0),
+                    Vec3(loop.getDouble("pitch"), loop.getDouble("yaw"), 0.0))
             },
             Vec3(tag.getDouble("width"), tag.getDouble("height"), 0.0),
+            Vec3(tag.getDouble("pitch"), tag.getDouble("yaw"), 0.0),
         )
     }
 }
