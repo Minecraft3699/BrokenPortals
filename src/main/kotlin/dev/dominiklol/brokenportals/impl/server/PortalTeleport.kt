@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.impl.server
 
+import dev.dominiklol.brokenportals.impl.phys.PortalBody
 import dev.dominiklol.brokenportals.api.*
 import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
 import dev.dominiklol.brokenportals.api.surface.PortalApi
@@ -93,7 +94,7 @@ object PortalTeleport {
         val eye = transform.point(entity.eyePosition)
         val [yaw, pitch] = transform.rotateLook(entity.yRot, entity.xRot)
         return Result(
-            eye.subtract(0.0, entity.eyeHeight.toDouble(), 0.0),
+            eye.subtract(PortalBody.eyeOffset(entity)),
             yaw, pitch,
             transform.velocity(entity.eyePosition, entity.deltaMovement)
         )
@@ -150,12 +151,11 @@ object PortalTeleport {
             if (move.player !== player || move.level !== player.level()) {
                 pendingMove = null
             } else {
-                val hit = move.crossings.first()
-                val portal = hit.portal
+                (val portal, val from, val plane1 = plane) = move.crossings.first()
                 val plane = portal.portalPlane
                 val viewEye = PortalCamera.crossingEye(camera, player, partial)
 
-                if (portal.isRemoved || hit.plane.signedDistance(hit.from) * plane.signedDistance(viewEye) <= 0.0) {
+                if (portal.isRemoved || plane1.signedDistance(from) * plane.signedDistance(viewEye) <= 0.0) {
                     finishClientMove(player, partial)
                 }
 
@@ -309,7 +309,7 @@ object PortalTeleport {
 
             shiftClient(player, placement.spot.subtract(player.position()))
             smoothClientExit(player, b, placement, transform, partial)
-            if (placement.side != 0) player.deltaMovement = PortalFling.exitVelocity(player.deltaMovement, exit.normal.scale(placement.side.toDouble()))
+            if (placement.side != 0) player.deltaMovement = PortalFling.exitVelocity(player, player.deltaMovement, exit.normal.scale(placement.side.toDouble()))
             PortalFling.onExit(player)
 
             lastFrameEye = null
@@ -351,14 +351,14 @@ object PortalTeleport {
         requireLoaded: Boolean = false,
         allowOutsideAperture: Boolean = false,
     ): Vec3? {
-        val eye = mapped.add(0.0, entity.eyeHeight.toDouble(), 0.0)
+        val eye = mapped.add(PortalBody.eyeOffset(entity))
         val clearance = if (side == 0) Vec3.ZERO else {
             val push = (EXIT_CLEARANCE - exit.signedDistance(eye) * side).coerceAtLeast(0.0)
             exit.normal.scale(side * push)
         }
         val preferred = mapped.add(clearance)
         val fitted = if (allowOutsideAperture) preferred else
-            preferred.add(fitIntoOpening(preferred, entity.bbWidth.toDouble(), entity.bbHeight.toDouble(), exit))
+            preferred.add(fitIntoOpening(PortalBody.bounds(entity, preferred), exit))
         return PortalExitSpot.findNearMapped(level, entity, preferred, fitted, exit, side, requireLoaded, allowOutsideAperture)
     }
 
@@ -374,7 +374,7 @@ object PortalTeleport {
             exitEye
         } else mappedEye
 
-        return eye.subtract(0.0, entity.eyeHeight.toDouble(), 0.0)
+        return eye.subtract(PortalBody.eyeOffset(entity))
     }
 
     private fun crossesNextPortal(level: Level, entity: Entity, exit: PortalControllerBlockEntity, from: Vec3, to: Vec3): Boolean {
@@ -421,16 +421,14 @@ object PortalTeleport {
         if (camera.entity === player && !(camera as CameraAccessor).`bp$isDetached`()) {
             val acc = camera as CameraAccessor
             val height = Mth.lerp(partial, acc.`bp$getEyeHeightOld`(), acc.`bp$getEyeHeight`())
-            val eyeOffset = Vec3(0.0, (height - player.eyeHeight).toDouble(), 0.0)
+            val eyeOffset = PortalBody.up(player).scale((height - player.eyeHeight).toDouble())
             carry = carry.add(transform.vector(eyeOffset).subtract(eyeOffset))
         }
 
         PortalExitSmoothing.onShift(player.position().subtract(placement.preferred), carry, placement.limitVertical)
     }
 
-    fun fitIntoOpening(feet: Vec3, width: Double, height: Double, exit: PortalPlane): Vec3 {
-        val half = width / 2.0
-        val body = AABB(feet.x - half, feet.y, feet.z - half, feet.x + half, feet.y + height, feet.z + half)
+    private fun fitIntoOpening(body: AABB, exit: PortalPlane): Vec3 {
         var correction = Vec3.ZERO
 
         for (axis in Direction.Axis.entries) {
@@ -470,8 +468,8 @@ object PortalTeleport {
     fun teleportClient(player: LocalPlayer, t: PortalTransform, roll: Boolean = true, partial: Float = 1f) {
         if (roll) PortalRoll.onTeleport(t, player.getViewYRot(partial), player.getViewXRot(partial))
 
-        val h = player.eyeHeight.toDouble()
-        fun feet(x: Double, y: Double, z: Double) = t.point(Vec3(x, y + h, z)).subtract(0.0, h, 0.0)
+        val offset = PortalBody.eyeOffset(player)
+        fun feet(x: Double, y: Double, z: Double) = t.point(Vec3(x, y, z).add(offset)).subtract(offset)
         fun remapCloak(x: Double, y: Double, z: Double): Vec3 = t.point(Vec3(x, y, z))
 
         val cloakNow = remapCloak(player.xCloak, player.yCloak, player.zCloak)
@@ -569,8 +567,8 @@ object PortalTeleport {
             prior?.takeIf { it.distanceToSqr(eye) <= MAX_FRAME_STEP_SQR }?.let { a.crossingStart(it, eye) }?.takeIf { plane.crosses(it, eye) }
         } else null
         val move = if (relative != null) PortalPassHistory.Move(level, level.gameTime, relative, eye)
-            else recorded?.takeIf { plane.crosses(it.from, it.to) }
-        val lastEye = Vec3(player.xo, player.yo + player.eyeHeight, player.zo)
+        else recorded?.takeIf { (val from, val to) -> plane.crosses(from, to) }
+        val lastEye = Vec3(player.xo, player.yo, player.zo).add(PortalBody.eyeOffset(player))
 
         if (move == null || relative != null && recorded == null) {
             if (abs(plane.signedDistance(eye)) > MAX_REQUEST_DISTANCE) return reject(player, request, "too far from the plane")
@@ -617,7 +615,7 @@ object PortalTeleport {
         val pos = findExitPlacement(dest, player, preferred, exit, side, allowOutsideAperture = a.hasIndependentSize(b))
             ?: return rejectAtPlane(player, a, entrySide.toInt(), retryable = true)
 
-        val motion = if (side != 0) PortalFling.exitVelocity(r.motion, exit.normal.scale(side.toDouble())) else r.motion
+        val motion = if (side != 0) PortalFling.exitVelocity(player, r.motion, exit.normal.scale(side.toDouble())) else r.motion
 
         PortalPassHistory.clear(player)
         PortalRoutes.entered(player, a, b)
@@ -667,10 +665,10 @@ object PortalTeleport {
 
     private val forcedStops = HashMap<GlobalPos, ForcedStop>()
 
-    internal fun clampToPlane(entity: Entity, plane: PortalPlane, side: Int, height: Double) {
+    internal fun clampToPlane(entity: Entity, plane: PortalPlane, side: Int, offset: Vec3) {
         if (side == 0) return
         val n = plane.normal
-        val past = STOP_MARGIN - plane.signedDistance(entity.position().add(0.0, height, 0.0)) * side
+        val past = STOP_MARGIN - plane.signedDistance(entity.position().add(offset)) * side
         if (past > 0.0) {
             val p = entity.position().add(n.scale(side * past))
             entity.setPos(p.x, p.y, p.z)
@@ -684,7 +682,7 @@ object PortalTeleport {
     private fun rejectAtPlane(
         player: ServerPlayer, a: PortalControllerBlockEntity, side: Int, retryable: Boolean = false,
     ) {
-        clampToPlane(player, a.portalPlane, side, player.eyeHeight.toDouble())
+        clampToPlane(player, a.portalPlane, side, PortalBody.eyeOffset(player))
         PortalPassHistory.clear(player)
 
         if (logRejects) {
@@ -702,9 +700,9 @@ object PortalTeleport {
     internal fun stopAtPlane(player: LocalPlayer, plane: PortalPlane, from: Vec3) {
         val side = if (plane.signedDistance(from) >= 0.0) 1.0 else -1.0
         val n = plane.normal
-        val h = player.eyeHeight.toDouble()
+        val offset = PortalBody.eyeOffset(player)
         fun clamp(feet: Vec3): Vec3 {
-            val past = STOP_MARGIN - plane.signedDistance(feet.add(0.0, h, 0.0)) * side
+            val past = STOP_MARGIN - plane.signedDistance(feet.add(offset)) * side
             return if (past > 0.0) feet.add(n.scale(side * past)) else feet
         }
 
@@ -745,7 +743,7 @@ object PortalTeleport {
             val a = player.level().getBlockEntity(portal) as? PortalControllerBlockEntity
             if (a != null) {
                 player.deltaMovement = motion
-                clampToPlane(player, a.portalPlane, r.stopSide, player.eyeHeight.toDouble())
+                clampToPlane(player, a.portalPlane, r.stopSide, PortalBody.eyeOffset(player))
             }
 
             val key = GlobalPos.of(player.level().dimension(), portal)

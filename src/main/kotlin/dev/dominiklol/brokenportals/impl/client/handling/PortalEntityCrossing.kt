@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.impl.client.handling
 
+import dev.dominiklol.brokenportals.impl.phys.PortalBody
 import com.mojang.blaze3d.vertex.PoseStack
 import dev.dominiklol.brokenportals.api.PortalPlane
 import dev.dominiklol.brokenportals.api.PortalTransform
@@ -121,15 +122,15 @@ object PortalEntityCrossing {
         if (entity is Projectile && entity.vehicle == null) return snapProjectile(entity, data, forward)
 
         val serverFeet = Vec3(data.x, data.y, data.z)
-        val eyeHeight = entity.eyeHeight.toDouble()
-        val mappedFeet = forward.point(entity.eyePosition).subtract(0.0, eyeHeight, 0.0)
+        val eyeOffset = PortalBody.eyeOffset(entity)
+        val mappedFeet = forward.point(entity.eyePosition).subtract(eyeOffset)
         if (mappedFeet.distanceTo(serverFeet) > MAX_DESYNC) return snap(entity, data)
 
         val group = entity.selfAndPassengers.toList()
         val local = Minecraft.getInstance().player?.takeIf { it in group }
         val ref = local ?: entity
         val exit = b.portalPlane
-        val exitSide = sign(exit.signedDistance(serverFeet.add(0.0, eyeHeight, 0.0)))
+        val exitSide = sign(exit.signedDistance(serverFeet.add(eyeOffset)))
 
         for (e in group) {
             finish(held.remove(e.id))
@@ -154,16 +155,16 @@ object PortalEntityCrossing {
         val serverFeet = Vec3(data.x, data.y, data.z)
         val current = entity.position()
         val visible = renderPosition(entity, partial).add(arrivalOffset(entity, partial))
-        val height = entity.eyeHeight.toDouble()
+        val eyeOffset = PortalBody.eyeOffset(entity)
         fun mapped(feet: Vec3): Vec3 =
-            transform?.point(feet.add(0.0, height, 0.0))?.subtract(0.0, height, 0.0) ?: feet
+            transform?.point(feet.add(eyeOffset))?.subtract(eyeOffset) ?: feet
 
         val alreadyAtExit = exit != null &&
             current.distanceToSqr(serverFeet) < mapped(current).distanceToSqr(serverFeet)
         val candidate = if (alreadyAtExit) visible else mapped(visible)
         val start = if (exit == null) data.exitStart else {
-            val exitSide = sign(exit.signedDistance(serverFeet.add(0.0, height, 0.0)))
-            val candidateEye = candidate.add(0.0, height, 0.0)
+            val exitSide = sign(exit.signedDistance(serverFeet.add(eyeOffset)))
+            val candidateEye = candidate.add(eyeOffset)
             val onExitSide = exit.signedDistance(candidateEye) * exitSide >= 0.0
             val straddling = straddles(entity.boundingBox.move(candidate.subtract(current)), exit)
             val followsOpening = (straddling || (onExitSide && exit.containsLaterally(candidateEye))) &&
@@ -252,8 +253,8 @@ object PortalEntityCrossing {
     }
 
     private fun carry(e: Entity, t: PortalTransform) {
-        val h = PortalControllerBlockEntity.crossHeight(e)
-        fun feet(x: Double, y: Double, z: Double) = t.point(Vec3(x, y + h, z)).subtract(0.0, h, 0.0)
+        val offset = PortalBody.crossOffset(e)
+        fun feet(x: Double, y: Double, z: Double) = t.point(Vec3(x, y, z).add(offset)).subtract(offset)
 
         val target = Vec3(e.lerpTargetX(), e.lerpTargetY(), e.lerpTargetZ())
         val lerping = target.distanceToSqr(e.position()) > 1e-10

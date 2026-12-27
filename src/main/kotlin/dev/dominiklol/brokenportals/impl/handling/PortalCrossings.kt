@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.impl.handling
 
+import dev.dominiklol.brokenportals.impl.phys.PortalBody
 import dev.dominiklol.brokenportals.api.ServerPortalRegistry
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
@@ -67,8 +68,8 @@ internal object PortalCrossings {
             val stationary = entity.x == entity.xo && entity.y == entity.yo && entity.z == entity.zo
             if (stationary && mounts.isEmpty()) continue
 
-            val h = PortalControllerBlockEntity.crossHeight(entity)
-            val to = Vec3(entity.x, entity.y + h, entity.z)
+            val offset = PortalBody.crossOffset(entity)
+            val to = entity.position().add(offset)
 
             val sample = if (mounts.isEmpty()) null else samples[entity]?.takeIf { it.level.get() === level }
 
@@ -85,7 +86,7 @@ internal object PortalCrossings {
             val carried = previous != null && previous != to
             if (stationary && !carried && sweeping.isEmpty()) continue
 
-            val from = Vec3(entity.xo, entity.yo + h, entity.zo)
+            val from = Vec3(entity.xo, entity.yo, entity.zo).add(offset)
             candidates.clear()
             if (stationary) candidates.addAll(if (carried) mounts else sweeping)
             else gather(index, from, to, candidates)

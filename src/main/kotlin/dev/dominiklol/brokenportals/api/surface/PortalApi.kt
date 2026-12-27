@@ -1237,7 +1237,7 @@ object PortalApi {
             PortalExitSpot.sideOf(exit, transform.point(entity.eyePosition), transform.vector(entity.deltaMovement))
         val pos = PortalTeleport.findExitPlacement(dest, entity, pos1, exit, side, allowOutsideAperture = from.hasIndependentSize(to))
             ?: return err(PortalFailure.NO_ROOM)
-        val motion = PortalFling.exitVelocity(motion1, exit, side)
+        val motion = PortalFling.exitVelocity(entity, motion1, exit, side)
 
         val moved: Entity = when {
             entity is ServerPlayer -> {

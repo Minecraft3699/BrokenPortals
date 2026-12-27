@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.VertexSorting
 import com.mojang.logging.LogUtils
 import dev.dominiklol.brokenportals.api.PortalPlane
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
+import dev.dominiklol.brokenportals.impl.client.interact.PortalPick
 import dev.dominiklol.brokenportals.impl.client.renderer.PortalClip
 import dev.dominiklol.brokenportals.impl.client.renderer.PortalFrameCaps
 import dev.dominiklol.brokenportals.impl.client.renderer.PortalGpuProfiler
@@ -28,6 +29,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.renderer.LevelRenderer
+import net.minecraft.world.phys.BlockHitResult
+import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 import org.joml.Matrix4f
 import org.lwjgl.opengl.GL11
@@ -213,67 +216,133 @@ object IrisPortalFrames {
         portalRect: IntArray? = null,
     ) {
         check(batchOpen) { "renderFrame outside beginBatch/endBatch" }
+
         val mc = Minecraft.getInstance()
         val screen = mc.mainRenderTarget
         val profiler = mc.profiler
+
         profiler.push("iris_frame_d$depth")
 
         RenderSystem.disableScissor()
-        if ((out.width != screen.width || out.height != screen.height))
+
+        if (out.width != screen.width || out.height != screen.height) {
             out.resize(screen.width, screen.height, Minecraft.ON_OSX)
+        }
 
         IrisPassScissor.beginFrame(portalRect, screen.width, screen.height)
+
         try {
             val main = mc.mainRenderTarget
             val region = IrisPassScissor.region()
 
             profiler.push("prepare_pipeline")
-            val pipeline = Iris.getPipelineManager().preparePipeline(Iris.getCurrentDimension())
+
+            val pipeline = Iris.getPipelineManager()
+                .preparePipeline(Iris.getCurrentDimension())
+
             val k = if (key == 0L) 1L else key
+
             profiler.popPush("history_restore")
+
             PortalGpuProfiler.measure(Stage.IRIS_HISTORY) {
-                IrisHistoryGuard.enterView(pipeline, k, region, screen.width, screen.height)
+                IrisHistoryGuard.enterView(
+                    pipeline, k, region, screen.width, screen.height
+                )
             }
+
             profiler.pop()
 
             inFrame = true
             viewKey = k
             viewDepth = depth
+
             IrisShadowReuse.beginFrame(pipeline, view, anchorShadows)
 
             foreignPipeline = mc.level !== homeLevel
             serial = (serial + 1) and 0xFFFF
-            counter().`bp$setCount`((savedCounter + COUNTER_OFFSET + serial) % COUNTER_WRAP)
+
+            counter().`bp$setCount`(
+                (savedCounter + COUNTER_OFFSET + serial) % COUNTER_WRAP
+            )
+
             val cameraAcc = camera as CameraAccessor
             val wasDetached = cameraAcc.`bp$isDetached`()
+
             cameraAcc.`bp$setDetached`(showSelf || wasDetached)
+
             try {
                 profiler.push("setup")
+
                 main.bindWrite(true)
-                PortalGpuProfiler.measure(Stage.IRIS_SETUP) { clearMainTarget() }
+
+                PortalGpuProfiler.measure(Stage.IRIS_SETUP) {
+                    clearMainTarget()
+                }
+
                 IrisPlaceholderDepth.discard()
-                RenderSystem.setProjectionMatrix(projection, VertexSorting.DISTANCE_TO_ORIGIN)
+
+                RenderSystem.setProjectionMatrix(
+                    projection,
+                    VertexSorting.DISTANCE_TO_ORIGIN
+                )
 
                 CapturedRenderingState.INSTANCE.gbufferModelView = Matrix4f(view)
 
                 @Suppress("UsePropertyAccessSyntax")
-                CapturedRenderingState.INSTANCE.setGbufferProjection(Matrix4f(projection))
+                CapturedRenderingState.INSTANCE.setGbufferProjection(
+                    Matrix4f(projection)
+                )
 
                 PortalClip.begin(view, projection, exit, vPos, depth)
+
                 val cullBase = cullProjection ?: projection
-                lr.prepareCullFrustum(vPos, view, if (cullFar > 0f) withCullFar(cullBase, cullFar) else cullBase)
+
+                lr.prepareCullFrustum(
+                    vPos,
+                    view,
+                    if (cullFar > 0f) withCullFar(cullBase, cullFar) else cullBase
+                )
+
                 PortalFrameCaps.begin(capsPlane, capsOwner, vPos)
+
                 skipEntities = hideEntities
                 skipSelf = hideSelf
+
                 profiler.popPush("render_level")
+
                 PortalGpuProfiler.measure(Stage.IRIS_LEVEL) {
+                    val savedHit = mc.hitResult
+
+                    val outlineHit = if (depth == 1 && !mc.options.hideGui) {
+                        PortalPick.target
+                            ?.takeIf { it.b === capsOwner && it.level === mc.level }
+                            ?.inner as? BlockHitResult
+                    } else null
+
+                    val drawOutline = outlineHit?.type == HitResult.Type.BLOCK
+
                     IrisPassScissor.enterLevel()
+
                     try {
-                        lr.renderLevel(deltaTracker, false, camera, gameRenderer, gameRenderer.lightTexture(), view, projection)
+                        if (drawOutline) {
+                            mc.hitResult = outlineHit
+                        }
+
+                        lr.renderLevel(
+                            deltaTracker,
+                            drawOutline,
+                            camera,
+                            gameRenderer,
+                            gameRenderer.lightTexture(),
+                            view,
+                            projection
+                        )
                     } finally {
+                        mc.hitResult = savedHit
                         IrisPassScissor.exitLevel()
                     }
                 }
+
                 profiler.pop()
             } catch (e: Throwable) {
                 LOGGER.error("[portal] Iris portal frame failed", e)
@@ -281,31 +350,51 @@ object IrisPortalFrames {
             } finally {
                 skipEntities = false
                 skipSelf = false
+
                 PortalFrameCaps.end()
+
                 cameraAcc.`bp$setDetached`(wasDetached)
+
                 PortalClip.end()
+
                 inFrame = false
                 viewKey = 0L
                 viewDepth = 0
+
                 IrisShadowReuse.endFrame()
+
                 foreignPipeline = false
             }
 
             profiler.push("history_save")
+
             PortalGpuProfiler.measure(Stage.IRIS_HISTORY) {
-                IrisHistoryGuard.leaveView(pipeline, k, region, screen.width, screen.height)
+                IrisHistoryGuard.leaveView(
+                    pipeline, k, region, screen.width, screen.height
+                )
             }
 
             profiler.popPush("copy_out")
+
             PortalGpuProfiler.measure(Stage.IRIS_COPY_OUT) {
-                if (restorePlaceholderDepth) IrisPlaceholderDepth.restore(main) else IrisPlaceholderDepth.discard()
+                if (restorePlaceholderDepth) {
+                    IrisPlaceholderDepth.restore(main)
+                } else {
+                    IrisPlaceholderDepth.discard()
+                }
 
                 RenderSystem.disableScissor()
 
-                if (region != null && main.width == out.width && main.height == out.height) copy(main, out, region)
-
-                else blitScaled(main, out)
+                if (region != null &&
+                    main.width == out.width &&
+                    main.height == out.height
+                ) {
+                    copy(main, out, region)
+                } else {
+                    blitScaled(main, out)
+                }
             }
+
             profiler.pop()
         } finally {
             IrisPassScissor.endFrame()

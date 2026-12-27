@@ -74,16 +74,13 @@ class PortalActionBlock(properties: Properties) : Block(properties), EntityBlock
     ): VoxelShape = Shapes.empty()
 
     private fun portalEditorShape(context: CollisionContext): VoxelShape {
-        if (context is EntityCollisionContext) {
-            val ent = context.entity
+        val player = (context as? EntityCollisionContext)?.entity as? Player
+            ?: return Shapes.empty()
 
-            if (ent is Player) {
-                if (ent.mainHandItem.`is`(BPItems.LINKER) || ent.offhandItem.`is`(BPItems.LINKER) || ent.isCreative) {
-                    return Shapes.block()
-                }
-            }
-        }
+        val visible = player.isCreative ||
+            player.mainHandItem.`is`(BPItems.LINKER.get()) ||
+            player.offhandItem.`is`(BPItems.LINKER.get())
 
-        return if (context.isHoldingItem(BPItems.LINKER.get())) Shapes.block() else Shapes.empty()
+        return if (visible) Shapes.block() else Shapes.empty()
     }
 }

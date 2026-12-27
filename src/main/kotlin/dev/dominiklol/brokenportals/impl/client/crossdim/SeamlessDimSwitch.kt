@@ -67,7 +67,7 @@ object SeamlessDimSwitch {
         PortalTeleport.shiftClient(player, placement.spot.subtract(player.position()))
         PortalTeleport.smoothClientExit(player, exitController, placement, transform, partial)
         if (placement.side != 0) player.deltaMovement = PortalFling.exitVelocity(
-            player.deltaMovement,
+            player, player.deltaMovement,
             exitController.portalPlane.normal.scale(placement.side.toDouble())
         )
 

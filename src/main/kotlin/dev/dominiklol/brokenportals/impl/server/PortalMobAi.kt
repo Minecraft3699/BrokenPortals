@@ -85,7 +85,7 @@ internal object PortalMobAi {
     private fun tick(server: MinecraftServer) {
         val active = pursuits.iterator()
         while (active.hasNext()) {
-            val (mob, pursuit) = active.next()
+            val [mob, pursuit] = active.next()
             val level = mob.level() as? ServerLevel
             if (level != null && level.server === server && advance(level, mob, pursuit)) continue
             active.remove()
@@ -159,16 +159,16 @@ internal object PortalMobAi {
             var withLane = 0
             var started = 0
             for (mob in mobs) {
-                val sight = targets.asSequence().mapNotNull { see(level, door, mob, it) }.minByOrNull { it.distance } ?: continue
+                (val target, val hit) = targets.asSequence().mapNotNull { see(level, door, mob, it) }.minByOrNull { it.distance } ?: continue
                 visible++
-                mob.lookControl.setLookAt(sight.hit)
+                mob.lookControl.setLookAt(hit)
                 var foundLane = false
 
-                for (lane in lanes(level, door, mob, sight.hit)) {
+                for (lane in lanes(level, door, mob, hit)) {
                     if (!foundLane) withLane++
                     foundLane = true
                     if (mob.position().distanceToSqr(lane.approach) <= APPROACH_DISTANCE_SQR) {
-                        pursuits[mob] = Pursuit(door, sight.target, lane, null, level.gameTime).also {
+                        pursuits[mob] = Pursuit(door, target, lane, null, level.gameTime).also {
                             it.crossingSince = level.gameTime
                         }
                         started++
@@ -178,7 +178,7 @@ internal object PortalMobAi {
                     pathChecks--
                     val path = mob.navigation.createPath(BlockPos.containing(lane.approach), 0) ?: continue
                     if (!path.canReach() || !mob.navigation.moveTo(path, APPROACH_SPEED_MULTIPLIER)) continue
-                    pursuits[mob] = Pursuit(door, sight.target, lane, mob.navigation.path ?: path, level.gameTime)
+                    pursuits[mob] = Pursuit(door, target, lane, mob.navigation.path ?: path, level.gameTime)
                     started++
                     break
                 }
@@ -219,7 +219,7 @@ internal object PortalMobAi {
         ClipContext(from, to, Block.COLLIDER, Fluid.NONE, mob) {
 
         override fun getBlockShape(state: BlockState, level: BlockGetter, pos: BlockPos): VoxelShape =
-            PortalCollision.apertureRayShape(portal, pos, super.getBlockShape(state, level, pos), getFrom(), getTo())
+            PortalCollision.apertureRayShape(portal, pos, super.getBlockShape(state, level, pos), from, to)
     }
 
     private fun clear(level: ServerLevel, mob: Mob, portal: PortalControllerBlockEntity, from: Vec3, to: Vec3): Boolean =

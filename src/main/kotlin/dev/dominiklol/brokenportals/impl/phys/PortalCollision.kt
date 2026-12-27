@@ -131,7 +131,7 @@ object PortalCollision {
         fun entrySide(player: Entity): Int {
             val distance = physical.signedDistance(player.eyePosition)
             val signed = if (abs(distance) > 1e-7) distance else {
-                val previous = Vec3(player.xo, player.yo + player.eyeHeight, player.zo)
+                val previous = Vec3(player.xo, player.yo, player.zo).add(PortalBody.eyeOffset(player))
                 physical.signedDistance(previous)
             }
             return when (side) {
@@ -192,7 +192,7 @@ object PortalCollision {
                 val old = own.move(entity.xo - entity.x, entity.yo - entity.y, entity.zo - entity.z)
                 val eyes = buildList {
                     add(entity.eyePosition)
-                    add(Vec3(entity.xo, entity.yo + entity.eyeHeight, entity.zo))
+                    add(Vec3(entity.xo, entity.yo, entity.zo).add(PortalBody.eyeOffset(entity)))
                     if (entity is ServerPlayer) addAll(PortalPassHistory.recentEyes(entity))
                 }
                 return Motion(own, old, query.minmax(own).minmax(old), eyes)

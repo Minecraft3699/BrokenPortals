@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.impl.block
 
+import dev.dominiklol.brokenportals.impl.phys.PortalBody
 import dev.dominiklol.brokenportals.api.*
 import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
 import dev.dominiklol.brokenportals.api.phys.CornerBB
@@ -505,11 +506,8 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         val transform = transformTo(linked) ?: return false
         if (linked.transformTo(this) == null) return false
         val dest = linked.level as? ServerLevel ?: return false
-
-        val h = crossHeight(entity)
-
-        val now = entity.position().add(0.0, h, 0.0)
-
+        val offset = PortalBody.crossOffset(entity)
+        val now = entity.position().add(offset)
         val crossing = portalPlane.crossingFraction(from, now) ?: return false
 
         when (PortalApi.teleportDecision(entity, this, linked, portalPlane.entryFace(now))) {
@@ -520,7 +518,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
             TeleportDecision.STOP_AT_PLANE -> {
                 val side = if (portalPlane.signedDistance(from) >= 0.0) 1 else -1
-                PortalTeleport.clampToPlane(entity, portalPlane, side, h)
+                PortalTeleport.clampToPlane(entity, portalPlane, side, offset)
                 entity.hurtMarked = true
                 return true
             }
@@ -540,11 +538,11 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
                 ?: run {
                     if (!mounted) return false
                     val entry = if (portalPlane.signedDistance(from) >= 0.0) 1 else -1
-                    PortalTeleport.clampToPlane(entity, portalPlane, entry, h)
+                    PortalTeleport.clampToPlane(entity, portalPlane, entry, offset)
                     entity.hurtMarked = true
                     return true
                 }
-            mapped.copy(pos = spot, motion = PortalFling.exitVelocity(mapped.motion, exit, side))
+            mapped.copy(pos = spot, motion = PortalFling.exitVelocity(entity, mapped.motion, exit, side))
         }
 
         if (dest !== level) {
@@ -569,7 +567,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
             entity.deltaMovement = motion
             entity.hurtMarked = true
 
-            val exitStart = transform.point(from.lerp(now, crossing)).subtract(0.0, h, 0.0)
+            val exitStart = transform.point(from.lerp(now, crossing)).subtract(offset)
             PacketSender.sendToPlayersTrackingEntity(
                 entity,
                 BPPackets.PORTAL_SNAP_PACKET.of(PortalSnap(
@@ -822,7 +820,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         if (hadLoop || layers.any { it.loop != null }) motionDiscontinuity++
         baseRoll = if (tag.contains("baseRoll")) tag.getDouble("baseRoll") else roll.toDouble()
         baseTilt = if (tag.contains("basePitch")) Vec3(tag.getDouble("basePitch"), tag.getDouble("baseYaw"), 0.0)
-            else Vec3(obbRotation.pitch.toDouble(), obbRotation.yaw.toDouble(), 0.0)
+        else Vec3(obbRotation.pitch.toDouble(), obbRotation.yaw.toDouble(), 0.0)
         baseShift = if (tag.contains("baseR")) Vec3(tag.getDouble("baseR"), tag.getDouble("baseU"), tag.getDouble("baseF")) else shift
 
         sizeOffset = Vec3(tag.getDouble("sizeWidth"), tag.getDouble("sizeHeight"), 0.0)
@@ -862,9 +860,6 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
     override fun getUpdatePacket(): ClientboundBlockEntityDataPacket = ClientboundBlockEntityDataPacket.create(this)
 
     companion object {
-        @JvmStatic
-        fun crossHeight(entity: Entity): Double = if (entity is Projectile) 0.0 else entity.eyeHeight.toDouble()
-
         const val MAX_EXTENT = 32
         const val MAX_BLOCKS = 16384
         const val MAX_NAME_LENGTH = 64

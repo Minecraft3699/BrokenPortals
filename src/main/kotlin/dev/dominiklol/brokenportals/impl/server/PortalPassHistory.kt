@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.impl.server
 
+import dev.dominiklol.brokenportals.impl.phys.PortalBody
 import dev.dominiklol.brokenportals.impl.ForceRuntimeInit
 import dev.dominiklol.brokenportals.impl.phys.PortalCollision
 import net.minecraft.server.MinecraftServer
@@ -45,8 +46,8 @@ object PortalPassHistory {
         }
     }
 
-    fun lastMove(player: ServerPlayer): Move? = lastMoves[player.uuid]?.takeIf {
-        it.level === player.serverLevel() && it.level.gameTime - it.tick in 0L..1L && it.to == player.eyePosition
+    fun lastMove(player: ServerPlayer): Move? = lastMoves[player.uuid]?.takeIf { (val level, val tick, val to) ->
+        level === player.serverLevel() && level.gameTime - tick in 0L..1L && to == player.eyePosition
     }
 
     @JvmStatic
@@ -70,7 +71,7 @@ object PortalPassHistory {
                 stuck[player.uuid] = n
                 if (n >= STUCK_TICKS) {
                     stuck.remove(player.uuid)
-                    val feet = back.subtract(0.0, player.eyeHeight.toDouble(), 0.0)
+                    val feet = back.subtract(PortalBody.eyeOffset(player))
                     player.connection.teleport(
                         feet.x, feet.y, feet.z, player.yRot, player.xRot, EnumSet.noneOf(RelativeMovement::class.java)
                     )

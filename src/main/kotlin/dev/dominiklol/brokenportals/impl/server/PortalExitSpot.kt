@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.impl.server
 
+import dev.dominiklol.brokenportals.impl.phys.PortalBody
 import dev.dominiklol.brokenportals.api.PortalPlane
 import dev.dominiklol.brokenportals.api.PortalSide
 import dev.dominiklol.brokenportals.api.PortalTransform
@@ -9,6 +10,7 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.SectionPos
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.level.Level
+import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import kotlin.math.*
 
@@ -46,17 +48,19 @@ object PortalExitSpot {
         level: Level, entity: Entity, preferred: Vec3, fitted: Vec3?,
         exit: PortalPlane, side: Int, requireLoaded: Boolean, allowOutsideAperture: Boolean = false,
     ): Vec3? {
-        fun valid(p: Vec3) = fits(level, entity, p, exit, side, requireLoaded, allowOutsideAperture)
+        val offsetToEye = PortalBody.eyeOffset(entity)
+        val bounds = PortalBody.bounds(entity, preferred)
+        fun valid(p: Vec3) = fits(level, entity, p, p.add(offsetToEye), bounds.move(p.subtract(preferred)), exit, side, requireLoaded, allowOutsideAperture)
 
         if (valid(preferred)) return preferred
 
-        val height = entity.getDimensions(entity.pose).height.toDouble()
+        val up = PortalBody.up(entity)
         val ys = buildList {
-            val floorY = floor(preferred.y)
-            for (k in -1..1) add(floorY + k + ALIGN_EPS)
-            val ceilY = ceil(preferred.y + height)
-            for (k in -1..1) add(ceilY + k - height - ALIGN_EPS)
-        }.map { it - preferred.y }.filter { abs(it) <= RANGE }.distinct()
+            val floorY = floor(bounds.minY)
+            for (k in -1..1) add(floorY + k + ALIGN_EPS - bounds.minY)
+            val ceilY = ceil(bounds.maxY)
+            for (k in -1..1) add(ceilY + k - bounds.maxY - ALIGN_EPS)
+        }.filter { abs(it) <= RANGE }.distinct()
 
         val candidates = buildList {
             addAll(OFFSETS)
@@ -66,7 +70,7 @@ object PortalExitSpot {
             }
             for (o in FLAT_OFFSETS) for (dy in ys) add(Vec3(o.x, dy, o.z))
         }.asSequence().filter { it.lengthSqr() <= RANGE_SQR }.distinct()
-            .sortedWith(compareBy<Vec3> { it.lengthSqr() }.thenBy { -it.y })
+            .sortedWith(compareBy<Vec3> { it.lengthSqr() }.thenBy { -it.dot(up) })
 
         var nearest = RANGE_SQR
         var result: Vec3? = null
@@ -121,11 +125,9 @@ object PortalExitSpot {
         return if (abs(d) < 1.0e-6) motionSide else sign(d).toInt()
     }
 
-    private fun fits(level: Level, entity: Entity, feet: Vec3, exit: PortalPlane, side: Int, requireLoaded: Boolean, allowOutsideAperture: Boolean): Boolean {
-        val eye = Vec3(feet.x, feet.y + entity.eyeHeight, feet.z)
+    private fun fits(level: Level, entity: Entity, feet: Vec3, eye: Vec3, box: AABB, exit: PortalPlane, side: Int, requireLoaded: Boolean, allowOutsideAperture: Boolean): Boolean {
         if (side != 0 && exit.signedDistance(eye) * side < 0.0) return false
         if (!allowOutsideAperture && !exit.containsLaterally(eye, LATERAL_MARGIN)) return false
-        val box = entity.getDimensions(entity.pose).makeBoundingBox(feet)
         if (requireLoaded) {
             val minX = SectionPos.blockToSectionCoord(box.minX)
             val maxX = SectionPos.blockToSectionCoord(box.maxX.nextDown())

@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(ScreenEffectRenderer.class)
+@Mixin(value = ScreenEffectRenderer.class, priority = 900)
 public abstract class ScreenEffectRendererPortalMixin {
     @Inject(method = "renderTex", at = @At("HEAD"), cancellable = true)
     private static void bp$noOverlayInPortal(TextureAtlasSprite texture, PoseStack poseStack, CallbackInfo ci) {

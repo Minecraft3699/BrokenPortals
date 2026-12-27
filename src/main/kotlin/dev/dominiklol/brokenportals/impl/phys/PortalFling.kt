@@ -1,6 +1,7 @@
 package dev.dominiklol.brokenportals.impl.phys
 
 import net.minecraft.client.player.LocalPlayer
+import net.minecraft.world.entity.Entity
 import net.minecraft.world.phys.Vec3
 import dev.dominiklol.brokenportals.api.PortalPlane
 
@@ -19,16 +20,17 @@ object PortalFling {
 
     private var flingTicks = 0
 
-    @JvmStatic
-    fun exitVelocity(mapped: Vec3, outward: Vec3): Vec3 {
-        if (outward.y <= 0.7) return mapped
+    internal fun exitVelocity(entity: Entity, mapped: Vec3, outward: Vec3): Vec3 =
+        boost(mapped, outward, outward.dot(PortalBody.up(entity)))
+
+    internal fun exitVelocity(entity: Entity, mapped: Vec3, exit: PortalPlane, side: Int): Vec3 =
+        if (side == 0) mapped else exitVelocity(entity, mapped, exit.normal.scale(side.toDouble()))
+
+    private fun boost(mapped: Vec3, outward: Vec3, vertical: Double): Vec3 {
+        if (vertical <= 0.7) return mapped
         val along = mapped.dot(outward)
         return if (along >= floorExitSpeed) mapped else mapped.add(outward.scale(floorExitSpeed - along))
     }
-
-    @JvmStatic
-    fun exitVelocity(mapped: Vec3, exit: PortalPlane, side: Int): Vec3 =
-        if (side == 0) mapped else exitVelocity(mapped, exit.normal.scale(side.toDouble()))
 
     @JvmStatic
     fun onExit(player: LocalPlayer) {
