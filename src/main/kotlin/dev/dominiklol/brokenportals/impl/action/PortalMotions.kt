@@ -4,8 +4,8 @@ import dev.dominiklol.brokenportals.api.PortalPlane
 import dev.dominiklol.brokenportals.api.PortalRotation
 import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
-import dev.dominiklol.brokenportals.impl.editor.PortalEditorServer
 import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
+import dev.dominiklol.brokenportals.impl.editor.PortalEditorServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
@@ -407,7 +407,7 @@ object PortalMotions {
             val next = be.portalPlane
             val nextDiscontinuity = be.motionDiscontinuity
             previous = if (nextDiscontinuity == discontinuity &&
-                (next.center != plane.center || next.normal != plane.normal)) plane else null
+                (be.mounted || next.center != plane.center || next.normal != plane.normal)) plane else null
             plane = next
             discontinuity = nextDiscontinuity
         }
@@ -436,7 +436,8 @@ object PortalMotions {
     internal fun forEachMovingPortal(level: Level, from: Vec3, visit: (PortalControllerBlockEntity, Vec3) -> Unit) {
         for ([portal, motion] in animating) {
             val previous = motion.previous ?: continue
-            val movement = carryPoint(from, previous, motion.plane).subtract(from)
+            val movement = if (previous == motion.plane) Vec3.ZERO
+                else carryPoint(from, previous, motion.plane).subtract(from)
             if (portal.level === level && !portal.isRemoved) visit(portal, movement)
         }
     }

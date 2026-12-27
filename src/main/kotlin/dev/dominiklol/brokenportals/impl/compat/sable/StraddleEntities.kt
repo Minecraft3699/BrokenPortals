@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.impl.compat.sable
 
+import dev.dominiklol.brokenportals.impl.phys.PortalCollision
 import dev.ryanhcode.sable.Sable
 import dev.ryanhcode.sable.companion.math.Pose3d
 import dev.ryanhcode.sable.companion.math.Pose3dc
@@ -49,6 +50,12 @@ object StraddleEntities {
 
     @JvmStatic
     fun collide(entity: Entity, motion: Vec3, velocity: Vec3, original: Collide): CollisionInfo {
+        return PortalCollision.withMountedContacts(entity, entity.level(), entity.boundingBox.expandTowards(motion)) {
+            collideStraddling(entity, motion, velocity, original)
+        }
+    }
+
+    private fun collideStraddling(entity: Entity, motion: Vec3, velocity: Vec3, original: Collide): CollisionInfo {
         if (entity is ServerPlayer) return original.call(motion, velocity)
         if (Sable.HELPER.getContaining(entity) != null) return original.call(motion, velocity)
 
@@ -232,8 +239,19 @@ object StraddleEntities {
 
     @JvmStatic
     fun filterBlock(pos: BlockPos, state: BlockState): BlockState {
-        val pass = PASS.get() ?: return state
         if (state.isAir) return state
+        val pass = PASS.get()
+        if (pass?.image != true) {
+            PortalCollision.mountedContacts()?.forEach { contact ->
+                val level = contact.portal.level ?: return@forEach
+                val host = Sable.HELPER.getContaining(level, contact.portal.blockPos) ?: return@forEach
+                if (Sable.HELPER.getContaining(level, pos) !== host) return@forEach
+                val pose = host.logicalPose()
+                val parts = state.getCollisionShape(level, pos).toAabbs().map { it.move(pos) }
+                if (contact.excludes(parts) { pose.transformPosition(it) }) return AIR
+            }
+        }
+        if (pass == null) return state
         val sub = Sable.HELPER.getContaining(pass.level, pos) ?: return state
         if (pass.image) {
             val img = pass.chosen[sub] ?: return state

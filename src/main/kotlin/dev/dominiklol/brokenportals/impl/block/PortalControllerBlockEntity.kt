@@ -317,6 +317,17 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
     private var mount: SablePortalMount? = null
     internal val controllerCenter get() = mount?.pose?.center ?: blockPos.center
     internal val mounted get() = mount != null
+    // Sable solves player contacts at the logical pose, even between render frames.
+    internal val collisionPlane: PortalPlane
+        get() {
+            (val pose, val current) = mount ?: return portalPlane
+            val plane = portalPlane
+            if (pose == current) return plane
+            val center = current.world(pose.offset(plane.center))
+            val local = if (rotateAperture && obbRotation != PortalRotation()) obbRotation.frame(orientation) else null
+            return PortalPlane(plane.box.move(center.subtract(plane.center)), plane.axis, current.compose(local))
+        }
+
     internal val dynamicGeometry get() = mounted || animating
     internal var previousMountedPlane: PortalPlane? = null
         private set
@@ -341,6 +352,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         if (changedHost) {
             previousMountedPlane = null
             if (level.isClientSide) {
+                if (mounted) PortalMotions.track(this)
                 ClientPortalRegistry.invalidate()
                 PortalRenderer.controllerChanged(this)
             } else PortalCrossings.invalidate()
@@ -474,18 +486,32 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         SubLevelStraddle.tick(level, this, linked, forward)
     }
 
-    internal fun crossedBy(from: Vec3, to: Vec3): Boolean =
-        !exitOnly && relativeStart(from).let { acceptsFrom(it) && portalPlane.crosses(it, to) }
+    internal fun crossingStart(from: Vec3, to: Vec3, relative: Boolean = true): Vec3? {
+        if (exitOnly) return null
 
-    internal fun teleportCrossing(entity: Entity, level: ServerLevel): Boolean {
+        val start = if (relative) relativeStart(from) else from
+
+        if (mounted && portalPlane.signedDistance(start) == 0.0 && portalPlane.signedDistance(to) < 0.0) {
+            val prior = start.add(portalPlane.normal.scale(1e-7))
+
+            return prior.takeIf { acceptsFrom(it) }
+        }
+
+        return start.takeIf { acceptsFrom(it) }
+    }
+
+    internal fun teleportCrossing(entity: Entity, level: ServerLevel, from: Vec3): Boolean {
         val linked = partner(level.server) ?: return false
         val transform = transformTo(linked) ?: return false
         if (linked.transformTo(this) == null) return false
         val dest = linked.level as? ServerLevel ?: return false
+
         val h = crossHeight(entity)
-        val from = relativeStart(Vec3(entity.xo, entity.yo + h, entity.zo))
+
         val now = entity.position().add(0.0, h, 0.0)
+
         val crossing = portalPlane.crossingFraction(from, now) ?: return false
+
         when (PortalApi.teleportDecision(entity, this, linked, portalPlane.entryFace(now))) {
 
             TeleportDecision.ALLOW -> Unit
@@ -510,7 +536,14 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         (val pos, val yaw, val pitch, val motion) = if (entity is Projectile) {
             mapped.copy(pos = transform.point(entity.position()), motion = mapped.motion)
         } else {
-            val spot = PortalTeleport.findExitPlacement(dest, entity, mapped.pos, exit, side, allowOutsideAperture = hasIndependentSize(linked)) ?: return false
+            val spot = PortalTeleport.findExitPlacement(dest, entity, mapped.pos, exit, side, allowOutsideAperture = hasIndependentSize(linked))
+                ?: run {
+                    if (!mounted) return false
+                    val entry = if (portalPlane.signedDistance(from) >= 0.0) 1 else -1
+                    PortalTeleport.clampToPlane(entity, portalPlane, entry, h)
+                    entity.hurtMarked = true
+                    return true
+                }
             mapped.copy(pos = spot, motion = PortalFling.exitVelocity(mapped.motion, exit, side))
         }
 

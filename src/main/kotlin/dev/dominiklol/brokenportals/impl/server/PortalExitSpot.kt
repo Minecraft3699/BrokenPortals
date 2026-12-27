@@ -135,6 +135,8 @@ object PortalExitSpot {
                 if (!level.hasChunkAt(BlockPos(x shl 4, floor(feet.y).toInt(), z shl 4))) return false
             }
         }
-        return PortalCollision.probing(level, exit, side) { level.noCollision(entity, box) }
+        return PortalCollision.probing(level, exit, side) {
+            PortalCollision.withMountedContacts(entity, level, box) { level.noCollision(entity, box) }
+        }
     }
 }

@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.phys.Vec3
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.min
@@ -36,6 +37,12 @@ internal object PortalCrossings {
         generation++
     }
 
+    private class Sample(level: ServerLevel, var tick: Long, var point: Vec3) {
+        val level = WeakReference(level)
+    }
+    private class Hit(val portal: PortalControllerBlockEntity, val start: Vec3, val fraction: Double)
+    private val samples = WeakHashMap<Entity, Sample>()
+
     fun tick(level: ServerLevel) {
         val now = level.gameTime
         if (lastTick[level] == now) return
@@ -51,43 +58,61 @@ internal object PortalCrossings {
             before != null && (before.center != portal.portalPlane.center || before.normal != portal.portalPlane.normal)
         }
 
-        var hits: ArrayList<Pair<Entity, List<PortalControllerBlockEntity>>>? = null
+        var hits: ArrayList<Pair<Entity, List<Hit>>>? = null
         val candidates = ArrayList<PortalControllerBlockEntity>()
+        val nearby = mounts.map { it.portalPlane.worldBox.inflate(4.0) }
 
         for (entity in level.allEntities) {
             if (entity is ServerPlayer || entity.isPassenger || entity.isRemoved) continue
             val stationary = entity.x == entity.xo && entity.y == entity.yo && entity.z == entity.zo
-            if (stationary && sweeping.isEmpty()) continue
+            if (stationary && mounts.isEmpty()) continue
 
             val h = PortalControllerBlockEntity.crossHeight(entity)
-            val from = Vec3(entity.xo, entity.yo + h, entity.zo)
             val to = Vec3(entity.x, entity.y + h, entity.z)
 
+            val sample = if (mounts.isEmpty()) null else samples[entity]?.takeIf { it.level.get() === level }
+
+            val previous = sample?.takeIf {
+                it.tick == now - 1 && it.point.distanceToSqr(to) <= 40.0 * 40.0
+            }?.point
+            if (nearby.any { it.contains(to) }) {
+                if (sample == null) samples[entity] = Sample(level, now, to)
+                else {
+                    sample.tick = now
+                    sample.point = to
+                }
+            }
+            val carried = previous != null && previous != to
+            if (stationary && !carried && sweeping.isEmpty()) continue
+
+            val from = Vec3(entity.xo, entity.yo + h, entity.zo)
             candidates.clear()
-            if (stationary) candidates.addAll(sweeping) else gather(index, from, to, candidates)
+            if (stationary) candidates.addAll(if (carried) mounts else sweeping)
+            else gather(index, from, to, candidates)
             if (candidates.isEmpty()) continue
 
-            val crossed = candidates.filter { it.crossedBy(from, to) }
+            val crossed = candidates.mapNotNull { portal ->
+                val origin = if (portal.mounted && previous != null) previous else from
+                val start = portal.crossingStart(origin, to) ?: return@mapNotNull null
+                val fraction = portal.portalPlane.crossingFraction(start, to) ?: return@mapNotNull null
+                Hit(portal, start, fraction)
+            }
             if (crossed.isEmpty()) continue
-
-            val ordered = if (crossed.size == 1) crossed else crossed.sortedBy { crossingT(it, from, to) }
-            (hits ?: ArrayList<Pair<Entity, List<PortalControllerBlockEntity>>>().also { hits = it }) += entity to ordered
+            val ordered = if (crossed.size == 1) crossed else crossed.sortedBy { it.fraction }
+            (hits ?: ArrayList<Pair<Entity, List<Hit>>>().also { hits = it }) += entity to ordered
         }
 
         hits?.forEach { [entity, portals] ->
             if (entity.isRemoved) return@forEach
-            for (portal in portals) {
+            for (hit in portals) {
+                val portal = hit.portal
                 if (portal.isRemoved || portal.level !== level) continue
-                if (portal.teleportCrossing(entity, level)) break
+                if (portal.teleportCrossing(entity, level, hit.start)) {
+                    samples.remove(entity)
+                    break
+                }
             }
         }
-    }
-
-    private fun crossingT(portal: PortalControllerBlockEntity, from: Vec3, to: Vec3): Double {
-        val plane = portal.portalPlane
-        val a = plane.signedDistance(portal.relativeStart(from))
-        val b = plane.signedDistance(to)
-        return if (a == b) 0.0 else a / (a - b)
     }
 
     private fun gather(index: Index, from: Vec3, to: Vec3, out: MutableList<PortalControllerBlockEntity>) {

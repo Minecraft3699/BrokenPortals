@@ -150,11 +150,12 @@ object PortalTeleport {
             if (move.player !== player || move.level !== player.level()) {
                 pendingMove = null
             } else {
-                (val portal, val from) = move.crossings.first()
+                val hit = move.crossings.first()
+                val portal = hit.portal
                 val plane = portal.portalPlane
                 val viewEye = PortalCamera.crossingEye(camera, player, partial)
 
-                if (portal.isRemoved || plane.signedDistance(from) * plane.signedDistance(viewEye) <= 0.0) {
+                if (portal.isRemoved || hit.plane.signedDistance(hit.from) * plane.signedDistance(viewEye) <= 0.0) {
                     finishClientMove(player, partial)
                 }
 
@@ -215,18 +216,32 @@ object PortalTeleport {
         (val player1 = player, val level, val feet, val eye, val crossings, val send) = pendingMove ?: return
         pendingMove = null
         if (player1 !== player || level !== player.level() || player.isPassenger || player.isSpectator) return
-        if (feet.distanceToSqr(player.position()) > CROSSING_EPS * CROSSING_EPS) return
+        val displacement = feet.distanceToSqr(player.position())
+        if (displacement > MAX_FRAME_STEP_SQR) return
+        val changed = displacement > CROSSING_EPS * CROSSING_EPS
+        val end = if (changed) player.eyePosition else eye
+        val valid = crossings.mapNotNull { hit ->
+            val portal = hit.portal
+            if (portal.isRemoved) return@mapNotNull null
+            if (!portal.mounted) return@mapNotNull hit.takeUnless { changed }
+            val start = PortalMotions.carryPoint(hit.from, hit.plane, portal.portalPlane)
+            crossing(portal, start, end)
+        }
+        if (valid.isEmpty()) return
         lastFrameEye = null
-        clientCrossings(player, partial, eye, crossings.filterNot { it.portal.isRemoved }, send)
+        clientCrossings(player, partial, end, valid, send)
     }
 
     @JvmRecord
-    private data class Crossing(val portal: PortalControllerBlockEntity, val from: Vec3, val fraction: Double)
+    private data class Crossing(
+        val portal: PortalControllerBlockEntity, val from: Vec3, val fraction: Double, val plane: PortalPlane,
+    )
 
     private fun crossing(portal: PortalControllerBlockEntity, from: Vec3, to: Vec3): Crossing? {
-        if (portal.exitOnly || !portal.acceptsFrom(from)) return null
-        val fraction = portal.portalPlane.crossingFraction(from, to) ?: return null
-        return Crossing(portal, from, fraction)
+        val start = portal.crossingStart(from, to, relative = false) ?: return null
+        val plane = portal.portalPlane
+        val fraction = plane.crossingFraction(start, to) ?: return null
+        return Crossing(portal, start, fraction, plane)
     }
 
     private fun clientCrossings(
@@ -547,10 +562,17 @@ object PortalTeleport {
         val plane = a.portalPlane
         val eye = player.eyePosition
         if (player.isPassenger || player.isSpectator) return reject(player, request, "cannot cross")
-        val move = PortalPassHistory.lastMove(player)?.takeIf { (val from, val to) -> plane.crosses(from, to) }
+        val recorded = PortalPassHistory.lastMove(player)
+        // The player and ship may each cover only part of the gap in one tick.
+        val relative = if (a.mounted && !recentlyTeleported(player, 0)) {
+            val prior = recorded?.from ?: PortalPassHistory.recentEyes(player).lastOrNull()
+            prior?.takeIf { it.distanceToSqr(eye) <= MAX_FRAME_STEP_SQR }?.let { a.crossingStart(it, eye) }?.takeIf { plane.crosses(it, eye) }
+        } else null
+        val move = if (relative != null) PortalPassHistory.Move(level, level.gameTime, relative, eye)
+            else recorded?.takeIf { plane.crosses(it.from, it.to) }
         val lastEye = Vec3(player.xo, player.yo + player.eyeHeight, player.zo)
 
-        if (move == null) {
+        if (move == null || relative != null && recorded == null) {
             if (abs(plane.signedDistance(eye)) > MAX_REQUEST_DISTANCE) return reject(player, request, "too far from the plane")
             if (!plane.containsLaterally(eye, 1.0)) return reject(player, request, "outside the opening")
         }
