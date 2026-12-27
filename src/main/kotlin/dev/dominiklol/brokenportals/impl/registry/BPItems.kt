@@ -19,7 +19,7 @@ object BPItems {
         }
 
         model {
-            basicItem(item)
+            handheldItem(item)
         }
     }
 
@@ -31,7 +31,7 @@ object BPItems {
         }
 
         model {
-            basicItem(item)
+            handheldItem(item)
         }
     }
 
