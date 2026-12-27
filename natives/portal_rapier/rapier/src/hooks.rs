@@ -28,11 +28,17 @@ impl PhysicsHooks for SablePhysicsHooks {
     }
 
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
+        use crate::ipl_ext::{rim_contact, RimContact};
+        let rim = rim_contact(&self.sable_data, context.rigid_body1, context.rigid_body2);
+        if matches!(rim, RimContact::OwnHost) {
+            context.solver_contacts.clear();
+            return;
+        }
         // IPSable aperture clipping (spec §2.5): runs for EVERY manifold that reaches the
         // hook, independent of the NEEDS_HOOKS block-property gate below. Reads go through
         // this hook's own RwLock'd scene data (2.0's threading model). A/B kill switch:
         // IPL_DISABLE_CLIP=1.
-        if !ipl_clip_disabled() {
+        if matches!(rim, RimContact::Ordinary) && !ipl_clip_disabled() {
             self.ipl_clip_contacts(context);
             if context.solver_contacts.is_empty() {
                 return;
@@ -126,7 +132,7 @@ impl PhysicsHooks for SablePhysicsHooks {
 
             tangent_velo -= *context.normal * tangent_velo.dot(*context.normal);
 
-            contact.tangent_velocity = tangent_velo;
+            contact.tangent_velocity += tangent_velo;
             contact.friction *= friction_multiplier;
             contact.restitution = contact.restitution.max(restitution);
         }
@@ -153,11 +159,6 @@ impl SablePhysicsHooks {
     /// Contacts are scene-frame points; regions are set per body via
     /// `Java_dev_dominiklol_brokenportals_impl_compat_sable_natives_PortalRapierNatives_setClipRegions`.
     fn ipl_clip_contacts(&self, context: &mut ContactModificationContext) {
-        if crate::ipl_ext::is_portal_rim_body(context.rigid_body1)
-            || crate::ipl_ext::is_portal_rim_body(context.rigid_body2)
-        {
-            return;
-        }
         for (handle, body) in [
             (context.collider1, context.rigid_body1),
             (context.collider2, context.rigid_body2),

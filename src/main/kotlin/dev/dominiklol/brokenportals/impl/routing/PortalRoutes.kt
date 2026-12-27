@@ -96,9 +96,10 @@ object PortalRoutes {
         if (target == null) return null
         if (target === portal) return "A portal cannot link to itself"
 
-        val local = portal.orientation.toCanonical(target.blockPos.subtract(portal.blockPos))
-
-        if (BlockPos.of(local.asLong()) != local) return "Controllers are too far apart for this orientation"
+        if (!portal.mounted && !target.mounted) {
+            val local = portal.orientation.toCanonical(target.blockPos.subtract(portal.blockPos))
+            if (BlockPos.of(local.asLong()) != local) return "Controllers are too far apart for this orientation"
+        }
         if (mode == PortalLinkMode.ENTRANCE && target.linkMode != PortalLinkMode.MASTER) return "Target is not an N:1 master"
         if (mode == PortalLinkMode.MASTER &&
             (target.linkMode != PortalLinkMode.ENTRANCE || configured(target) != address(portal))) {

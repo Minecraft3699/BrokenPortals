@@ -1,6 +1,7 @@
 package dev.dominiklol.brokenportals.api
 
 import dev.dominiklol.brokenportals.api.math.Mat3i
+import dev.dominiklol.brokenportals.impl.compat.sable.SablePortalMount
 import net.minecraft.core.Direction
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
@@ -28,6 +29,15 @@ class PortalTransform(
 
     fun point(p: Vec3): Vec3 = toCenter.add(apply(m, p.subtract(fromCenter)))
     fun vector(v: Vec3): Vec3 = apply(m, v)
+
+    private var entranceMount: SablePortalMount? = null
+    private var exitMount: SablePortalMount? = null
+
+    internal fun velocity(at: Vec3, motion: Vec3): Vec3 {
+        val relative = entranceMount?.let { motion.subtract(it.velocityAt(at)) } ?: motion
+        val rotated = vector(relative)
+        return exitMount?.let { rotated.add(it.velocityAt(point(at))) } ?: rotated
+    }
 
     fun lookVector(v: Vec3): Vec3 = apply(look, v)   // NEW
 
@@ -117,13 +127,23 @@ class PortalTransform(
             boxB: AABB, b: PortalOrientation, rotationB: PortalRotation,
             axisA: Direction.Axis, axisB: Direction.Axis,
             allowUnequalApertures: Boolean,
+            mountA: SablePortalMount? = null, mountB: SablePortalMount? = null,
         ): PortalTransform? {
             val nominal = between(boxA, a, 0f, boxB, b, 0f, axisA, axisB, allowUnequalApertures) ?: return null
             val base = nominal.m
             val rotation = rotationB.matrix(b).mul(base).mul(rotationA.matrix(a).transpose())
             val look = rotationB.copy(roll = 0f).matrix(b).mul(base)
                 .mul(rotationA.copy(roll = 0f).matrix(a).transpose())
-            return PortalTransform(rotation, boxA.center, boxB.center, look)
+            val undo = mountA?.pose?.matrix()?.transpose()
+            val apply = mountB?.pose?.matrix()
+            fun mounted(local: Matrix3d): Matrix3d {
+                if (undo != null) local.mul(undo)
+                return if (apply == null) local else Matrix3d(apply).mul(local)
+            }
+            return PortalTransform(mounted(rotation), boxA.center, boxB.center, mounted(look)).also {
+                it.entranceMount = mountA
+                it.exitMount = mountB
+            }
         }
 
         private fun normal(d: Direction) = Vector3d(d.stepX.toDouble(), d.stepY.toDouble(), d.stepZ.toDouble())

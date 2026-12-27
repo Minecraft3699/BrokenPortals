@@ -52,8 +52,8 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
 
         private val queuedLabels = ArrayList<Pair<Vec3, List<Pair<String, Int>>>>()
 
-        private fun queueLabel(be: BlockPos, lines: List<Pair<String, Int>>) {
-            queuedLabels += Vec3(be.x + 0.5, be.y + 1.4 + lines.size * 0.25, be.z + 0.5) to lines
+        private fun queueLabel(be: Vec3, lines: List<Pair<String, Int>>) {
+            queuedLabels += be.add(0.0, 0.9 + lines.size * 0.25, 0.0) to lines
         }
 
         private fun flushLabels() {
@@ -210,23 +210,29 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
 
         val route = PortalRouteClient.destination(be)
         val plane = be.portalPlane
-        val planeBox = visible(plane.worldBox, be.blockPos, be).move(origin.reverse())
-        val quad = visible(plane.quadBox, be.blockPos, be).move(origin.reverse())
-        LevelRenderer.renderLineBox(poseStack, lines(), planeBox, 1f, 0.3f, 1f, 1f)
+        // The block entity pose stack already includes the ship transform.
+        fun relative(world: Vec3) = be.localVector(world.subtract(be.controllerCenter)).add(center)
+        if (!be.mounted) {
+            val planeBox = visible(plane.worldBox, be.blockPos, be).move(origin.reverse())
+            LevelRenderer.renderLineBox(poseStack, lines(), planeBox, 1f, 0.3f, 1f, 1f)
+        }
 
         if (be.passThrough && be.thicknessBox != null) {
-            LevelRenderer.renderLineBox(poseStack, lines(), be.collisionBox.move(origin.reverse()), 0.25f, 1f, 0.35f, 1f)
+            val collision = be.collisionBox
+            val offset = if (be.mounted) relative(plane.center).subtract(plane.center) else origin.reverse()
+            LevelRenderer.renderLineBox(poseStack, lines(), collision.move(offset), 0.25f, 1f, 0.35f, 1f)
         }
 
         if (plane.oriented) {
-            val corners = plane.corners.map { it.subtract(origin) }
+            val corners = plane.corners.map { relative(it) }
             for (i in corners.indices) line(lines(), pose, corners[i], corners[(i + 1) % corners.size], MAGENTA)
         } else if (be.linkMode == PortalLinkMode.PAIR || route == null || !be.shouldRender) {
+            val quad = visible(plane.quadBox, be.blockPos, be).move(origin.reverse())
             DebugRenderer.renderFilledBox(poseStack, bufferSource, quad, 1f, 0.3f, 1f, if (be.shouldRender) 0.18f else 0.07f)
         }
 
-        val planeCenter = quad.center
-        val forward = plane.normal.scale(be.planeForward.axisDirection.step.toDouble())
+        val planeCenter = relative(plane.center)
+        val forward = be.localVector(plane.normal).scale(be.planeForward.axisDirection.step.toDouble())
         arrow(lines(), pose, planeCenter, planeCenter.add(forward), MAGENTA, 0.2)
 
         if (be.side != PortalSide.BOTH) {
@@ -236,6 +242,7 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
 
         val label = mutableListOf<Pair<String, Int>>()
         label += "Portal ${be.sizeDescription}" to WHITE
+        if (be.mounted) label += "Mounted · Sable" to CYAN_TEXT
         if (be.portalName.isNotEmpty()) label += be.portalName to WHITE
         if (be.linkMode != PortalLinkMode.PAIR) label += be.linkMode.label to CYAN_TEXT
         if (be.exitOnly) label += "exit only" to GREY
@@ -262,8 +269,8 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
         } else {
             val target = route.pos()
             val other = level.getBlockEntity(target) as? PortalControllerBlockEntity
-            val rel = Vec3.atLowerCornerOf(target.subtract(be.blockPos))
-            val to = rel.add(0.5, 0.5, 0.5)
+            val targetCenter = other?.controllerCenter ?: target.center
+            val to = relative(targetCenter)
 
             when {
                 other == null && !level.isLoaded(target) -> {
@@ -273,7 +280,7 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
                 other == null -> {
                     line(lines(), pose, center, to, RED)
                     arrowHead(lines(), pose, center, to, RED, 0.3)
-                    LevelRenderer.renderLineBox(poseStack, lines(), AABB(target.subtract(be.blockPos)).inflate(0.1), 1f, 0.2f, 0.2f, 1f)
+                    LevelRenderer.renderLineBox(poseStack, lines(), AABB.ofSize(to, 1.2, 1.2, 1.2), 1f, 0.2f, 0.2f, 1f)
                     label += "→ ${target.toShortString()}: no controller there" to RED_TEXT
                 }
 
@@ -300,7 +307,7 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
             }
         }
 
-        queueLabel(be.blockPos, label)
+        queueLabel(be.controllerCenter, label)
     }
 
     private fun renderGunRim(be: PortalControllerBlockEntity, poseStack: PoseStack, buffers: MultiBufferSource) {
@@ -343,6 +350,11 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
         poseStack: PoseStack, lines: VertexConsumer, other: PortalControllerBlockEntity, origin: Vec3,
         r: Float, g: Float, b: Float, be: PortalControllerBlockEntity
     ) {
+        if (be.mounted || other.mounted) {
+            val center = be.localVector(other.controllerCenter.subtract(be.controllerCenter)).add(0.5, 0.5, 0.5)
+            LevelRenderer.renderLineBox(poseStack, lines, AABB.ofSize(center, 0.6, 0.6, 0.6), r, g, b, 1f)
+            return
+        }
         val rel = other.blockPos.subtract(BlockPos.containing(origin))
         LevelRenderer.renderLineBox(poseStack, lines, AABB(rel).inflate(-0.2), r, g, b, 1f)
         val box = visible(other.portalBox, other.blockPos, be).move(origin.reverse())

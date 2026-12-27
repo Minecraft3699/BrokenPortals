@@ -4,8 +4,8 @@ import dev.dominiklol.brokenportals.api.PortalPlane
 import dev.dominiklol.brokenportals.api.PortalRotation
 import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
-import dev.dominiklol.brokenportals.impl.block.PortalCrossings
 import dev.dominiklol.brokenportals.impl.editor.PortalEditorServer
+import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
@@ -338,10 +338,10 @@ object PortalMotions {
 
     @JvmStatic
     fun serverTick(be: PortalControllerBlockEntity, level: ServerLevel) {
-        if (be.layers.isEmpty()) return
+        if (be.layers.isEmpty() && !be.mounted) return
 
         val time = level.gameTime.toDouble()
-        val before = be.portalPlane
+        val before = be.previousMountedPlane ?: be.portalPlane
 
         val discontinuity = be.motionDiscontinuity
         var finished = false
@@ -349,6 +349,7 @@ object PortalMotions {
 
         while (it.hasNext()) {
             val m = it.next()
+
             if (m.done(time)) {
                 it.remove()
                 bake(be, m, time)
@@ -356,7 +357,8 @@ object PortalMotions {
                 finished = true
             }
         }
-        refresh(be, time)
+
+        if (be.layers.isNotEmpty() || finished) refresh(be, time)
 
         if (be.motionDiscontinuity == discontinuity) {
             val after = be.portalPlane
@@ -393,7 +395,7 @@ object PortalMotions {
         return null
     }
 
-    private fun carryPoint(point: Vec3, before: PortalPlane, after: PortalPlane): Vec3 =
+    internal fun carryPoint(point: Vec3, before: PortalPlane, after: PortalPlane): Vec3 =
         after.toWorld(before.toLocal(point).subtract(before.center).add(after.center))
 
     private class ClientMotion(var plane: PortalPlane, var discontinuity: Int) {
@@ -424,7 +426,7 @@ object PortalMotions {
 
     @JvmStatic
     fun track(be: PortalControllerBlockEntity) {
-        if (be.level?.isClientSide == true && be.animating) {
+        if (be.level?.isClientSide == true && be.dynamicGeometry) {
             val motion = animating.computeIfAbsent(be) { ClientMotion(be.portalPlane, be.motionDiscontinuity) }
             motion.finished = false
             motion.endShift = endShift(be)
@@ -439,6 +441,8 @@ object PortalMotions {
         }
     }
 
+    internal var afterClientFrame: (() -> Unit)? = null
+
     @JvmStatic
     fun clientFrame(partialTick: Float) {
         if (animating.isEmpty()) return
@@ -447,15 +451,25 @@ object PortalMotions {
         while (it.hasNext()) {
             val [be, motion] = it.next()
             val level = be.level
+
             if (motion.finished) {
                 it.remove()
                 continue
             }
+
             if (level == null || be.isRemoved) {
                 it.remove()
                 ClientPortalRegistry.invalidate()
                 continue
             }
+
+            if (be.mounted) be.refreshMount(level)
+
+            if (be.mounted && be.layers.isEmpty()) {
+                motion.sample(be)
+                continue
+            }
+
             if (be.layers.isEmpty()) {
                 val end = motion.endShift
                 if (end != null && be.shift.distanceToSqr(end) <= 1e-12) motion.sample(be) else motion.previous = null
@@ -466,6 +480,7 @@ object PortalMotions {
 
                 while (layers.hasNext()) {
                     val m = layers.next()
+
                     if (m.done(time)) {
                         layers.remove()
                         bake(be, m, time)
@@ -476,10 +491,12 @@ object PortalMotions {
                 motion.sample(be)
                 if (be.layers.isNotEmpty() && be.layers.size != layerCount) motion.endShift = endShift(be)
             }
-            if (be.layers.isEmpty()) {
+
+            if (!be.dynamicGeometry) {
                 if (motion.previous == null) it.remove() else motion.finished = true
                 ClientPortalRegistry.invalidate()
             }
         }
+        afterClientFrame?.invoke()
     }
 }

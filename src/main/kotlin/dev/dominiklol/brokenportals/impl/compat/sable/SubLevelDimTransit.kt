@@ -73,7 +73,7 @@ object SubLevelDimTransit {
             val handle = RigidBodyHandle.of(m.source)?.takeIf { it.isValid }
             val linear = handle?.getLinearVelocity(Vector3d()) ?: Vector3d(m.source.latestLinearVelocity)
             val angular = handle?.getAngularVelocity(Vector3d()) ?: Vector3d(m.source.latestAngularVelocity)
-            map.q.transform(linear) to map.q.transform(angular)
+            map.linearVelocity(m.pose, linear) to map.angularVelocity(angular)
         }
 
         val dests = ArrayList<ServerSubLevel>(members.size)
@@ -317,9 +317,9 @@ object SubLevelDimTransit {
             val player = r.player
             if (player.isRemoved || player.level() !== from) continue
             try {
-                val (yaw, pitch) = mapLook(map, player.yRot, player.xRot)
+                val [yaw, pitch] = mapLook(map, player.yRot, player.xRot)
                 val v = source.latestLinearVelocity
-                val motion = map.vector(Vec3(v.x, v.y, v.z).scale(1.0 / 20.0))
+                val motion = map.linearVelocity(source.logicalPose(), Vector3d(v)).let { Vec3(it.x, it.y, it.z).scale(1.0 / 20.0) }
                 val pos = map.point(r.pos)
 
                 if (CrossDimSender.openViews(player).keys.any { it === to }) {
@@ -410,9 +410,13 @@ object SubLevelDimTransit {
 
         private fun sendSeatInPlot(seat: Entity, rider: ServerPlayer) {
             val packet = ClientboundTeleportEntityPacket(seat)
+
+            @Suppress("KotlinConstantConditions")
             (packet as PacketActuallyInSubLevelExtension)
                 .`sable$setActuallyInSubLevel`(true)
+
             (seat.level() as? ServerLevel)?.chunkSource?.broadcast(seat, packet)
+
             rider.connection.send(packet)
         }
 

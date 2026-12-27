@@ -209,8 +209,10 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
                         + ii_torque_dir2.gdot(torque_dir2),
                 );
 
-                let projected_velocity = (vel1 - vel2).gdot(force_dir1);
-                normal_rhs_wo_bias = is_bouncy * solver_contact.restitution * projected_velocity;
+                // Moving image velocity includes motion along the contact normal.
+                let drift = solver_contact.tangent_velocity.gdot(force_dir1);
+                let projected_velocity = (vel1 - vel2).gdot(force_dir1) + drift;
+                normal_rhs_wo_bias = drift + is_bouncy * solver_contact.restitution * projected_velocity;
 
                 out_constraint.normal_part[k].torque_dir1 = torque_dir1;
                 out_constraint.normal_part[k].torque_dir2 = torque_dir2;

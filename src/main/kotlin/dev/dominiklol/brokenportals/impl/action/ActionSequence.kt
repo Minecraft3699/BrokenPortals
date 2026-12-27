@@ -4,7 +4,7 @@ import dev.dominiklol.brokenportals.api.BPEvents
 import dev.dominiklol.brokenportals.api.surface.PortalApi
 import dev.dominiklol.brokenportals.impl.block.PortalActionBlockEntity
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
-import dev.dominiklol.brokenportals.impl.block.PortalCrossings
+import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import dev.dominiklol.brokenportals.impl.routing.PortalRoutes
 import net.minecraft.core.GlobalPos
 import net.minecraft.nbt.CompoundTag

@@ -11,7 +11,17 @@ object PortalRapierNatives {
     var isAvailable: Boolean = false
         private set
 
+    var mountedTransit = false
+        private set
+
+    private external fun mountedTransitVersion(): Int
+
     fun markAvailable() {
+        mountedTransit = try {
+            mountedTransitVersion() == 1
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
         isAvailable = true
     }
 
@@ -63,6 +73,15 @@ object PortalRapierNatives {
         sceneHandle: Long, bodyId: Int,
         dx: Double, dy: Double, dz: Double, qx: Double, qy: Double, qz: Double, qw: Double
     ): Long
+
+    external fun setRimHost(sceneHandle: Long, rimId: Int, hostId: Int): Boolean
+
+    external fun updateImageTransform(
+        sceneHandle: Long, bodyId: Int, imageHandle: Long,
+        dx: Double, dy: Double, dz: Double, qx: Double, qy: Double, qz: Double, qw: Double,
+        px: Double, py: Double, pz: Double,
+        vx: Double, vy: Double, vz: Double, wx: Double, wy: Double, wz: Double,
+    ): Boolean
 
     external fun removeImageCollider(sceneHandle: Long, bodyId: Int, imageHandle: Long)
 

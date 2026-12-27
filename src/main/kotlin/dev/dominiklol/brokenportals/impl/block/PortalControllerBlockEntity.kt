@@ -9,13 +9,16 @@ import dev.dominiklol.brokenportals.impl.action.PortalMotions
 import dev.dominiklol.brokenportals.impl.client.light.PortalLight
 import dev.dominiklol.brokenportals.impl.client.renderer.PortalRenderer
 import dev.dominiklol.brokenportals.impl.compat.sable.SubLevelStraddle
+import dev.dominiklol.brokenportals.impl.compat.sable.SablePortalMount
 import dev.dominiklol.brokenportals.impl.data.PortalSnap
+import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import dev.dominiklol.brokenportals.impl.phys.PortalCollision
 import dev.dominiklol.brokenportals.impl.phys.PortalFling
 import dev.dominiklol.brokenportals.impl.registry.BPBlocks
 import dev.dominiklol.brokenportals.impl.registry.BPPackets
 import dev.dominiklol.brokenportals.impl.routing.PortalLinkMode
 import dev.dominiklol.brokenportals.impl.routing.PortalRoutes
+import dev.dominiklol.brokenportals.impl.routing.PortalMigration
 import dev.dominiklol.brokenportals.impl.server.PortalExitSpot
 import dev.dominiklol.brokenportals.impl.server.PortalMobAi
 import dev.dominiklol.brokenportals.impl.server.PortalTeleport
@@ -58,10 +61,13 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
     var bb = CornerBB(BlockPos.ZERO, BlockPos.ZERO)
 
+    internal val migration = PortalMigration()
+
     var linked: BlockPos? = null
         set(value) {
             if (field == value) return
             field = value
+            migration.linkChanged(this)
             if (value != null) mirror = false
             if (level?.isClientSide == true) PortalRenderer.controllerChanged(this)
         }
@@ -88,6 +94,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         set(value) {
             if (field == value) return
             field = value
+            migration.linkChanged(this)
             if (level?.isClientSide == true) PortalRenderer.controllerChanged(this)
         }
 
@@ -307,6 +314,42 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
     )
 
     private var geometry: Geometry? = null
+    private var mount: SablePortalMount? = null
+    internal val controllerCenter get() = mount?.pose?.center ?: blockPos.center
+    internal val mounted get() = mount != null
+    internal val dynamicGeometry get() = mounted || animating
+    internal var previousMountedPlane: PortalPlane? = null
+        private set
+    private var mountTick = Long.MIN_VALUE
+
+    internal fun localVector(world: Vec3) = mount?.pose?.axes?.inverse(world) ?: world
+    internal fun worldVector(local: Vec3) = mount?.pose?.axes?.vector(local) ?: local
+
+    internal fun refreshMount(level: Level) {
+        if (!level.isClientSide && mountTick == level.gameTime) return
+        val next = SablePortalMount.sample(level, blockPos)
+        val changedHost = mounted != (next != null)
+        if (!level.isClientSide) {
+            previousMountedPlane = if (mounted && !changedHost && mountTick == level.gameTime - 1L) portalPlane else null
+            mountTick = level.gameTime
+        }
+        if (mount == next) return
+        mount = next
+        geometry = null
+        transformCache = null
+        PortalCollision.invalidateGeometry(level)
+        if (changedHost) {
+            previousMountedPlane = null
+            if (level.isClientSide) {
+                ClientPortalRegistry.invalidate()
+                PortalRenderer.controllerChanged(this)
+            } else PortalCrossings.invalidate()
+        }
+    }
+
+    internal fun relativeStart(from: Vec3): Vec3 =
+        previousMountedPlane?.let { PortalMotions.carryPoint(from, it, portalPlane) } ?: from
+
 
     private fun geometry(): Geometry {
         val state = blockState
@@ -329,10 +372,16 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         val axis = if (shape != null) o.front.axis else thinnestAxis(box, o.front.axis)
         val forward = if (o.front.axis == axis) o.front
         else Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE)
-        val portalBox = if (planeOffset == 0.0) box
+        val localBox = if (planeOffset == 0.0) box
         else box.move(forward.stepX * planeOffset, forward.stepY * planeOffset, forward.stepZ * planeOffset)
 
-        val frame = if (rotateAperture && obbRotation != PortalRotation()) obbRotation.frame(o) else null
+        val localFrame = if (rotateAperture && obbRotation != PortalRotation()) obbRotation.frame(o) else null
+        val pose = mount?.pose
+        val portalBox = if (pose == null) localBox else {
+            val center = pose.world(localBox.center.subtract(blockPos.center))
+            localBox.move(center.subtract(localBox.center))
+        }
+        val frame = pose?.compose(localFrame) ?: localFrame
         val plane = PortalPlane(portalBox, axis, frame)
         return Geometry(
             state, shape, sizeOffset, bb.a, bb.b, s, planeOffset, o,
@@ -385,14 +434,18 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
     fun transformTo(other: PortalControllerBlockEntity): PortalTransform? {
         val g = geometry()
         val og = other.geometry()
-        transformCache?.let { cached ->
-            if (cached.other === other && cached.self === g && cached.otherGeometry === og) return cached.result
+
+        transformCache?.let { (val other1 = other, val self, val otherGeometry, val result) ->
+            if (other1 === other && self === g && otherGeometry === og) return result
         }
+
         val result = PortalTransform.betweenOriented(
             g.portalBox, g.orientation, obbRotation,
             og.portalBox, og.orientation, other.obbRotation, g.axis, og.axis,
             allowUnequalApertures = hasIndependentSize(other),
+            mountA = mount, mountB = other.mount,
         )
+
         transformCache = TransformCache(other, g, og, result)
         return result
     }
@@ -407,12 +460,14 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
     fun serverTick(level: ServerLevel) {
         if (!boxReady || (level.gameTime + blockPos.asLong()) % BOX_REFRESH_TICKS == 0L) refreshBox()
+        if (mounted || (level.gameTime + blockPos.asLong()) % 20L == 0L) refreshMount(level)
         PortalMotions.serverTick(this, level)
 
         PortalCrossings.tick(level)
 
         if (exitOnly) return
         val linked = partner(level.server) ?: return
+        if (linked.mounted) linked.level?.let { linked.refreshMount(it) }
         val forward = transformTo(linked) ?: return
         if (linked.transformTo(this) == null) return
 
@@ -420,7 +475,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
     }
 
     internal fun crossedBy(from: Vec3, to: Vec3): Boolean =
-        !exitOnly && acceptsFrom(from) && portalPlane.crosses(from, to)
+        !exitOnly && relativeStart(from).let { acceptsFrom(it) && portalPlane.crosses(it, to) }
 
     internal fun teleportCrossing(entity: Entity, level: ServerLevel): Boolean {
         val linked = partner(level.server) ?: return false
@@ -428,7 +483,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         if (linked.transformTo(this) == null) return false
         val dest = linked.level as? ServerLevel ?: return false
         val h = crossHeight(entity)
-        val from = Vec3(entity.xo, entity.yo + h, entity.zo)
+        val from = relativeStart(Vec3(entity.xo, entity.yo + h, entity.zo))
         val now = entity.position().add(0.0, h, 0.0)
         val crossing = portalPlane.crossingFraction(from, now) ?: return false
         when (PortalApi.teleportDecision(entity, this, linked, portalPlane.entryFace(now))) {
@@ -498,12 +553,16 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
     override fun setLevel(level: Level) {
         super.setLevel(level)
+        mountTick = Long.MIN_VALUE
+        previousMountedPlane = null
+        refreshMount(level)
         if (level.isClientSide) {
             ClientPortalRegistry.add(this)
-            if (layers.isNotEmpty()) PortalMotions.track(this)
+            if (dynamicGeometry) PortalMotions.track(this)
             PortalRenderer.controllerChanged(this)
         } else {
             ServerPortalRegistry.add(this)
+            PortalMigration.schedule(this)
             PortalCrossings.invalidate()
         }
     }
@@ -593,9 +652,14 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
     override fun saveAdditional(tag: CompoundTag, registries: HolderLookup.Provider) {
         super.saveAdditional(tag, registries)
+        migration.save(this, tag)
         if (portalName.isNotEmpty()) tag.putString("portalName", portalName)
 
-        linked?.let { tag.putLong("linked", it.asLong()) }
+        linked?.let {
+            // A horizontal shipyard offset can become local Y after reorientation.
+            if (BlockPos.of(it.asLong()) == it) tag.putLong("linked", it.asLong())
+            else tag.putIntArray("linkedXYZ", intArrayOf(it.x, it.y, it.z))
+        }
 
         if (linkMode != PortalLinkMode.PAIR) tag.putString("linkMode", linkMode.name)
         linkedDim?.let { tag.putString("linkedDim", it.location().toString()) }
@@ -672,13 +736,15 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         portalName = tag.getString("portalName")
 
         linkMode = PortalLinkMode.entries.firstOrNull { it.name == tag.getString("linkMode") } ?: PortalLinkMode.PAIR
-        linked = if (tag.contains("linked", Tag.TAG_LONG.toInt())) BlockPos.of(tag.getLong("linked")) else null
+        linked = tag.getIntArray("linkedXYZ").takeIf { it.size == 3 }?.let { BlockPos(it[0], it[1], it[2]) }
+            ?: if (tag.contains("linked", Tag.TAG_LONG.toInt())) BlockPos.of(tag.getLong("linked")) else null
         mirror = tag.getBoolean("mirror")
 
         linkedDim = if (tag.contains("linkedDim", Tag.TAG_STRING.toInt())) {
             ResourceLocation.tryParse(tag.getString("linkedDim"))?.let { ResourceKey.create(Registries.DIMENSION, it) }
         } else null
 
+        migration.load(this, tag)
         if (tag.contains("noRender")) noRender = tag.getBoolean("noRender")
 
         exitOnly = tag.getBoolean("exitOnly")
@@ -747,7 +813,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         }
 
         if (level?.isClientSide == true) {
-            if (animating) PortalMotions.track(this)
+            if (dynamicGeometry) PortalMotions.track(this)
             clientGeometryChanged(pairChanged = boundsChanged || wasAnimating != animating)
         }
     }

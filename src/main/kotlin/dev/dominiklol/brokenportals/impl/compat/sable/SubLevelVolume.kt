@@ -45,17 +45,22 @@ internal object SubLevelVolume {
 
     fun clear() = cache.clear()
 
-    class Frame(pose: Pose3dc) {
+    class Frame(pose: Pose3dc, carry: ((Vec3) -> Vec3)? = null) {
         private val ox: Double; private val oy: Double; private val oz: Double
         private val xx: Double; private val xy: Double; private val xz: Double
         private val yx: Double; private val yy: Double; private val yz: Double
         private val zx: Double; private val zy: Double; private val zz: Double
 
         init {
-            val o = pose.transformPosition(Vec3.ZERO)
-            val x = pose.transformPosition(Vec3(1.0, 0.0, 0.0)).subtract(o)
-            val y = pose.transformPosition(Vec3(0.0, 1.0, 0.0)).subtract(o)
-            val z = pose.transformPosition(Vec3(0.0, 0.0, 1.0)).subtract(o)
+            val origin = pose.transformPosition(Vec3.ZERO)
+            val o = carry?.invoke(origin) ?: origin
+            fun basis(axis: Vec3): Vec3 {
+                val vector = pose.transformPosition(axis).subtract(origin)
+                return if (carry == null) vector else carry(vector).subtract(carry(Vec3.ZERO))
+            }
+            val x = basis(Vec3(1.0, 0.0, 0.0))
+            val y = basis(Vec3(0.0, 1.0, 0.0))
+            val z = basis(Vec3(0.0, 0.0, 1.0))
             ox = o.x; oy = o.y; oz = o.z
             xx = x.x; xy = x.y; xz = x.z
             yx = y.x; yy = y.y; yz = y.z

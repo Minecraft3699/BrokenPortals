@@ -1079,6 +1079,8 @@ impl NarrowPhase {
                                         )
                                 })
                                 .unwrap_or_default();
+                            let vel1 = vel1 + co1.portal_drift(world_pt1);
+                            let vel2 = vel2 + co2.portal_drift(world_pt2);
                             effective_contact_dist + (vel2 - vel1).dot(manifold.data.normal) * dt
                                 < prediction_distance
                         };
@@ -1096,7 +1098,8 @@ impl NarrowPhase {
                                 dist: effective_contact_dist,
                                 friction,
                                 restitution,
-                                tangent_velocity: Default::default(),
+                                tangent_velocity: co1.portal_drift(effective_point)
+                                    - co2.portal_drift(effective_point),
                                 is_new: (contact.data.impulse == 0.0) as u32 as Real,
                                 warmstart_impulse: contact.data.warmstart_impulse,
                                 warmstart_tangent_impulse: contact.data.warmstart_tangent_impulse,

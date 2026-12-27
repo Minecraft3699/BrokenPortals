@@ -95,7 +95,7 @@ object PortalTeleport {
         return Result(
             eye.subtract(0.0, entity.eyeHeight.toDouble(), 0.0),
             yaw, pitch,
-            transform.vector(entity.deltaMovement)
+            transform.velocity(entity.eyePosition, entity.deltaMovement)
         )
     }
 
@@ -470,6 +470,7 @@ object PortalTeleport {
         val dYaw = Mth.wrapDegrees(newYaw - player.yRot)
         val dPitch = newPitch - player.xRot
 
+        val mappedMotion = t.velocity(player.eyePosition, player.deltaMovement)
         player.setPos(now.x, now.y, now.z)
         player.xo = old.x; player.yo = old.y; player.zo = old.z
         player.xOld = older.x; player.yOld = older.y; player.zOld = older.z
@@ -489,7 +490,7 @@ object PortalTeleport {
 
         player.fallDistance = 0f
 
-        player.deltaMovement = t.vector(player.deltaMovement)
+        player.deltaMovement = mappedMotion
         HighSpeedCompat.mapClient(t)
         SableMomentum.mapInherited(player, t)
         StaffPortalHooks.onLocalTeleport(player, t)
@@ -558,7 +559,7 @@ object PortalTeleport {
             ?: PortalMotions.recentSweepTravel(a, level, eye, lastPortalTeleport[player.uuid])
             ?: crossingTravel(plane, eye, lastEye, PortalPassHistory.recentEyes(player))
         if (travel == null) {
-            if (waitForSweep && a.animating) {
+            if (waitForSweep && a.dynamicGeometry) {
                 pendingSweeps[player] = PendingSweep(level, a, level.gameTime)
                 return
             }

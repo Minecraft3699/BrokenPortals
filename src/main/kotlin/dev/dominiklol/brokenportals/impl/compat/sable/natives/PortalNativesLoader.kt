@@ -79,7 +79,7 @@ object PortalNativesLoader {
     @JvmStatic
     fun loaded(path: Path) {
         PortalRapierNatives.markAvailable()
-        LOG.info("Loaded portal_rapier natives from {}", path)
+        LOG.info("Loaded portal_rapier natives from {} (mounted transit: {})", path, PortalRapierNatives.mountedTransit)
     }
 
     @JvmStatic

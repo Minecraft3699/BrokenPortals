@@ -1,6 +1,7 @@
 package dev.dominiklol.brokenportals.impl
 
 import dev.dominiklol.brokenportals.impl.far.FarChunkSender
+import dev.dominiklol.brokenportals.impl.routing.PortalMigration
 import dev.dominiklol.brokenportals.impl.server.PortalMobAi
 import net.minecraft.resources.ResourceLocation
 import net.thebrokenscript.brokencore.api.util.reflect.forceInitializeClasses
@@ -17,6 +18,7 @@ object PortalsMod {
 
     fun init() {
         forceInitializeClasses<ForceRuntimeInit>()
+        PortalMigration.init()
         FarChunkSender.init()
         PortalMobAi.init()
     }

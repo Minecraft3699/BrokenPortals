@@ -5,6 +5,7 @@ import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer
 import dev.ryanhcode.sable.companion.SableCompanion
 import dev.ryanhcode.sable.companion.math.BoundingBox3d
+import dev.ryanhcode.sable.companion.math.Pose3dc
 import dev.ryanhcode.sable.companion.math.Pose3d
 import dev.ryanhcode.sable.sublevel.ServerSubLevel
 import dev.ryanhcode.sable.sublevel.SubLevel
@@ -30,6 +31,7 @@ import dev.dominiklol.brokenportals.impl.compat.simulated.SubLevelStaffCarry
 import org.joml.Matrix3d
 import org.joml.Quaterniond
 import org.joml.Vector3d
+import org.joml.Vector3dc
 import org.slf4j.LoggerFactory
 import java.util.*
 import kotlin.math.max
@@ -41,6 +43,7 @@ object SubLevelStraddle {
     @JvmStatic
     fun tick(level: ServerLevel, entrance: PortalControllerBlockEntity, exit: PortalControllerBlockEntity, transform: PortalTransform) {
         if (!loaded) return
+        if ((entrance.mounted || exit.mounted) && !PortalRapierNatives.mountedTransit) return
         CrossDimShipMirror.hook()
         PortalRims.ensure(level, entrance)
         (exit.level as? ServerLevel)?.let { PortalRims.ensure(it, exit) }
@@ -51,7 +54,7 @@ object SubLevelStraddle {
         }
 
         val exitLevel = exit.level as? ServerLevel ?: return
-        Impl.tick(level, entrance, exitLevel, transform)
+        Impl.tick(level, entrance, exitLevel, exit, transform)
     }
 
     @JvmStatic
@@ -108,11 +111,12 @@ object SubLevelStraddle {
             val scene: Long,
             val imageScene: Long,
             val bodyId: Int,
-            val d: Vec3,
-            val map: Mapping,
+            var d: Vec3,
+            var map: Mapping,
             val image: Long,
-            val region: DoubleArray,
-            val sync: DoubleArray,
+            var region: DoubleArray,
+            var sync: DoubleArray,
+            val side: Double,
             var lastTick: Long,
         ) {
             val crossDim: Boolean get() = exitLevel !== level
@@ -123,18 +127,19 @@ object SubLevelStraddle {
         private val sessions = HashMap<Key, Session>()
         private val trails = HashMap<UUID, Trail>()
 
-        private class ExitLatch(val level: ServerLevel, val portal: Long, val c: Vec3, val out: Vec3, val tick: Long)
+        private class ExitLatch(val level: ServerLevel, val portal: Long, val out: Vec3, val tick: Long)
 
         private val exitLatches = HashMap<UUID, ExitLatch>()
 
-        private fun latchedAt(level: ServerLevel, sub: ServerSubLevel, portal: Long, blocks: IntArray, cur: SubLevelVolume.Frame, now: Long): Boolean {
+        private fun latchedAt(level: ServerLevel, sub: ServerSubLevel, portal: Long, blocks: IntArray, cur: SubLevelVolume.Frame, now: Long, ap: Aperture): Boolean {
             val latch = exitLatches[sub.uniqueId] ?: return false
             if (latch.level !== level || now - latch.tick > EXIT_LATCH_TICKS) {
                 exitLatches.remove(sub.uniqueId)
                 return false
             }
             if (latch.portal != portal) return false
-            val r = SubLevelVolume.range(blocks, cur, latch.c, latch.out)
+            val outward = if (ap.n.dot(latch.out) >= 0.0) ap.n else ap.n.scale(-1.0)
+            val r = SubLevelVolume.range(blocks, cur, ap.c, outward)
             if (r[0] >= EXIT_CLEARANCE) {
                 exitLatches.remove(sub.uniqueId)
                 return false
@@ -205,7 +210,7 @@ object SubLevelStraddle {
             ServerEvents.STOP.on { clear() }
         }
 
-        fun tick(level: ServerLevel, a: PortalControllerBlockEntity, exitLevel: ServerLevel, t: PortalTransform) {
+        fun tick(level: ServerLevel, a: PortalControllerBlockEntity, exitLevel: ServerLevel, exit: PortalControllerBlockEntity, t: PortalTransform) {
             if (!PortalRapierNatives.isAvailable) {
                 if (!warnedNoNatives) {
                     warnedNoNatives = true
@@ -216,14 +221,24 @@ object SubLevelStraddle {
             hook()
             val now = level.gameTime
             val ap = Aperture.of(a.portalPlane)
-            val map = Mapping.of(t)
             val portal = a.blockPos.asLong()
-            val onPortal = SableCompanion.INSTANCE.getContaining(level, a.blockPos)
-
+            val sourceHost = SableCompanion.INSTANCE.getContaining(level, a.blockPos) as? ServerSubLevel
+            val exitHost = SableCompanion.INSTANCE.getContaining(exitLevel, exit.blockPos) as? ServerSubLevel
+            if (a.mounted != (sourceHost != null) || exit.mounted != (exitHost != null)) return
+            val map = Mapping.of(t)
+            if (sourceHost != null || exitHost != null) {
+                map.motion = FrameMotion.between(sourceHost, exitHost, ap.c, map)
+            }
             val done = HashSet<UUID>()
-            for (access in SableCompanion.INSTANCE.getAllIntersecting(level, BoundingBox3d(a.worldAabb.inflate(SEARCH)))) {
+            // Exclude the complete joint graph, including sessions started before attachment.
+            if (sourceHost != null) connected(level, sourceHost).mapTo(done) { it.uniqueId }
+            if (exitHost != null && exitLevel === level && exitHost.uniqueId !in done) {
+                connected(level, exitHost).mapTo(done) { it.uniqueId }
+            }
+            val bounds = a.previousMountedPlane?.let { a.worldAabb.minmax(it.worldBox) } ?: a.worldAabb
+            for (access in SableCompanion.INSTANCE.getAllIntersecting(level, BoundingBox3d(bounds.inflate(SEARCH)))) {
                 val sub = access as? ServerSubLevel ?: continue
-                if (sub === onPortal || sub.isRemoved || !done.add(sub.uniqueId)) continue
+                if (sub.isRemoved || !done.add(sub.uniqueId)) continue
                 process(level, exitLevel, sub, a, ap, map, portal, now)
             }
             for (s in sessions.values.toList()) {
@@ -241,10 +256,10 @@ object SubLevelStraddle {
             if (blocks.isEmpty()) return
             val trail = trail(level, sub, now)
             val cur = SubLevelVolume.Frame(trail.cur)
-            val motion = Vec3(
-                trail.cur.position().x() - trail.prev.position().x(),
-                trail.cur.position().y() - trail.prev.position().y(),
-                trail.cur.position().z() - trail.prev.position().z(),
+            val before = trail.prev.position()
+            val after = trail.cur.position()
+            val motion = Vec3(after.x(), after.y(), after.z()).subtract(
+                a.relativeStart(Vec3(before.x(), before.y(), before.z()))
             )
 
             val key = Key(sub.uniqueId, portal)
@@ -253,6 +268,14 @@ object SubLevelStraddle {
                 if (existing.level !== level || existing.exitLevel !== exitLevel) {
                     end(existing, flipped = false)
                 } else {
+                    if (map.motion != null || existing.map.motion != null) {
+                        if (existing.scene != PortalFusedStep.sceneHandle(level) ||
+                            existing.imageScene != PortalFusedStep.sceneHandle(exitLevel) ||
+                            !refreshImage(existing, ap, map)) {
+                            end(existing, flipped = false)
+                            return
+                        }
+                    }
                     existing.lastTick = now
                     if (existing.crossDim) {
                         CrossDimTerrain.keep(existing.exitLevel, sub, existing.map)
@@ -292,11 +315,11 @@ object SubLevelStraddle {
                 }
             }
 
-            if (latchedAt(level, sub, portal, blocks, cur, now)) {
+            if (latchedAt(level, sub, portal, blocks, cur, now, ap)) {
                 return
             }
 
-            val prev = SubLevelVolume.Frame(trail.prev)
+            val prev = SubLevelVolume.Frame(trail.prev, if (a.previousMountedPlane == null) null else a::relativeStart)
             val rc = SubLevelVolume.range(blocks, cur, ap.c, ap.n)
             val rp = SubLevelVolume.range(blocks, prev, ap.c, ap.n)
             val dn = motion.dot(ap.n)
@@ -396,11 +419,43 @@ object SubLevelStraddle {
             )
             PortalRapierNatives.setImageClipRegions(imageScene, id, image, imageRegion)
 
-            val session = Session(key, level, exitLevel, sub, scene, imageScene, id, d, map, image, region, syncData(ap, d, map), now)
+            val session = Session(key, level, exitLevel, sub, scene, imageScene, id, d, map, image, region,
+                syncData(ap, d, map), if (ap.n.dot(d) > 0) 1.0 else -1.0, now)
+            if (map.motion != null && !updatePrefix(session, map)) {
+                PortalRapierNatives.removeImageCollider(imageScene, id, image)
+                return
+            }
             sessions[key] = session
             imagesDirty = true
             applyRealClip(sub, scene, id)
             announce(session, SubLevelStraddleSync.START)
+        }
+
+        private fun updatePrefix(s: Session, map: Mapping): Boolean {
+            val motion = map.motion ?: return false
+            val p = motion.origin
+            val v = motion.linear
+            val w = motion.angular
+            val q = map.q
+            val t = map.t
+            return PortalRapierNatives.updateImageTransform(s.imageScene, s.bodyId, s.image,
+                t.x, t.y, t.z, q.x, q.y, q.z, q.w, p.x, p.y, p.z, v.x, v.y, v.z, w.x, w.y, w.z)
+        }
+
+        private fun refreshImage(s: Session, ap: Aperture, map: Mapping): Boolean {
+            if (!updatePrefix(s, map)) return false
+            val d = ap.n.scale(s.side)
+            val depth = depthLimit(s.sub)
+            s.map = map
+            s.d = d
+            s.sync = syncData(ap, d, map)
+            s.region = region(ap.c, d, ap.w, ap.hw + CLIP_MARGIN, ap.h, ap.hh + CLIP_MARGIN, depth)
+            val far = region(map.point(ap.c), map.vector(d).scale(-1.0),
+                map.vector(ap.w), UNBOUNDED, map.vector(ap.h), UNBOUNDED, depth)
+            PortalRapierNatives.setImageClipRegions(s.imageScene, s.bodyId, s.image, far)
+            applyRealClip(s.sub, s.scene, s.bodyId)
+            imagesDirty = true
+            return true
         }
 
         private fun end(s: Session, flipped: Boolean) {
@@ -436,8 +491,8 @@ object SubLevelStraddle {
             val linearBefore = handle.getLinearVelocity(Vector3d())
             val angularBefore = handle.getAngularVelocity(Vector3d())
 
-            val linear = map.q.transform(Vector3d(linearBefore))
-            val angular = map.q.transform(Vector3d(angularBefore))
+            val linear = map.linearVelocity(pose, linearBefore)
+            val angular = map.angularVelocity(angularBefore)
             handle.teleport(Vector3d(newPos.x, newPos.y, newPos.z), newOrientation)
             val curLinear = handle.getLinearVelocity(Vector3d())
             val curAngular = handle.getAngularVelocity(Vector3d())
@@ -450,7 +505,7 @@ object SubLevelStraddle {
             SubLevelStaffCarry.onBodyMoved(sub.uniqueId, map)
             RopeSeams.onBodyMoved(level, sub, map, ap.c, d)
             if (exitPortal != null) {
-                exitLatches[sub.uniqueId] = ExitLatch(level, exitPortal, map.point(ap.c), map.vector(d), level.gameTime)
+                exitLatches[sub.uniqueId] = ExitLatch(level, exitPortal, map.vector(d), level.gameTime)
             }
             StraddleEntities.onFlip(level, sub.uniqueId, portal)
 
@@ -477,10 +532,13 @@ object SubLevelStraddle {
 
         private fun announce(s: Session, kind: Int) {
             val id = s.sub.uniqueId
+            val data = if (kind == SubLevelStraddleSync.START && s.map.motion != null) {
+                s.sync.toList() + s.side
+            } else s.sync.toList()
             PacketSender.sendToPlayersInLevel(
                 s.level,
                 BPSablePackets.SUBLEVEL_STRADDLE_SYNC_PACKET.of(
-                    SubLevelStraddleSync(id.mostSignificantBits, id.leastSignificantBits, s.key.portal, kind, s.sync.toList())
+                    SubLevelStraddleSync(id.mostSignificantBits, id.leastSignificantBits, s.key.portal, kind, data)
                 )
             )
             if (s.crossDim) {
@@ -488,7 +546,7 @@ object SubLevelStraddle {
                     s.exitLevel,
                     BPSablePackets.DIM_STRADDLE_SYNC_PACKET.of(
                         DimStraddleSync(
-                            s.level.dimension(), id.mostSignificantBits, id.leastSignificantBits, s.key.portal, kind, s.sync.toList(),
+                            s.level.dimension(), id.mostSignificantBits, id.leastSignificantBits, s.key.portal, kind, data,
                         )
                     )
                 )
@@ -542,7 +600,7 @@ object SubLevelStraddle {
                         trails.remove(m.uniqueId)
                         if (p.exitPortal != null) {
                             exitLatches[m.uniqueId] = ExitLatch(
-                                s.exitLevel, p.exitPortal, s.map.point(p.ap.c), s.map.vector(s.d), s.exitLevel.gameTime
+                                s.exitLevel, p.exitPortal, s.map.vector(s.d), s.exitLevel.gameTime
                             )
                         }
                     }
@@ -612,17 +670,51 @@ object SubLevelStraddle {
                 val box = plane.box
                 return Aperture(
                     plane.center, plane.normal,
-                    unit(a1), (box.max(a1) - box.min(a1)) * 0.5,
-                    unit(a2), (box.max(a2) - box.min(a2)) * 0.5,
+                    plane.basis(a1), (box.max(a1) - box.min(a1)) * 0.5,
+                    plane.basis(a2), (box.max(a2) - box.min(a2)) * 0.5,
                 )
             }
 
-            private fun unit(a: Direction.Axis): Vec3 =
-                Direction.fromAxisAndDirection(a, Direction.AxisDirection.POSITIVE).let { Vec3(it.stepX.toDouble(), it.stepY.toDouble(), it.stepZ.toDouble()) }
+        }
+    }
+
+    @Suppress("UnstableApiUsage")
+    internal class FrameMotion(val origin: Vec3, val linear: Vector3d, val angular: Vector3d) {
+        companion object {
+            fun between(a: ServerSubLevel?, b: ServerSubLevel?, entrance: Vec3, map: Mapping): FrameMotion {
+                val exit = map.point(entrance)
+                fun velocity(host: ServerSubLevel?, point: Vec3): Pair<Vector3d, Vector3d> {
+                    if (host == null) return Vector3d() to Vector3d()
+                    val handle = RigidBodyHandle.of(host)?.takeIf { it.isValid }
+                    val v = handle?.getLinearVelocity(Vector3d()) ?: Vector3d(host.latestLinearVelocity)
+                    val w = handle?.getAngularVelocity(Vector3d()) ?: Vector3d(host.latestAngularVelocity)
+                    val arm = Vector3d(point.x, point.y, point.z).sub(host.logicalPose().position())
+                    return Vector3d(v).add(Vector3d(w).cross(arm)) to Vector3d(w)
+                }
+                val [va, wa] = velocity(a, entrance)
+                val [vb, wb] = velocity(b, exit)
+                return FrameMotion(exit, vb.sub(map.q.transform(va)), wb.sub(map.q.transform(wa)))
+            }
         }
     }
 
     class Mapping(val q: Quaterniond, val t: Vector3d) {
+        internal var motion: FrameMotion? = null
+
+        internal fun linearVelocity(pose: Pose3dc, velocity: Vector3dc): Vector3d {
+            val result = q.transform(Vector3d(velocity))
+            val drift = motion ?: return result
+            val arm = q.transform(Vector3d(pose.position())).add(t)
+                .sub(drift.origin.x, drift.origin.y, drift.origin.z)
+            return result.add(drift.linear).add(Vector3d(drift.angular).cross(arm))
+        }
+
+        internal fun angularVelocity(velocity: Vector3dc): Vector3d {
+            val result = q.transform(Vector3d(velocity))
+            motion?.let { result.add(it.angular) }
+            return result
+        }
+
         fun point(p: Vec3): Vec3 {
             val v = q.transform(Vector3d(p.x, p.y, p.z)).add(t)
             return Vec3(v.x, v.y, v.z)

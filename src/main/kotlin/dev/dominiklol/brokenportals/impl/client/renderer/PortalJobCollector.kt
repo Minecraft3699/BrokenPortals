@@ -59,6 +59,7 @@ internal class PortalJobCollector {
         const val MAX_CACHED_TILES = 8192
         const val LOCAL_PLANE_SNAP = 16.0
         const val CLASH_OVERLAP = 0.5
+        const val CLASH_EPSILON = 1e-6
 
         private val PRIORITY_COMPASS = arrayOf(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)
         private val AXES: Array<Direction.Axis> = Direction.Axis.VALUES
@@ -332,7 +333,7 @@ internal class PortalJobCollector {
         }
 
         val transform = if (PortalRoutes.matches(a, b)) a.transformTo(b) else null
-        if (transform == null || (!crossDimension && quadsClash(a.portalPlane, b.portalPlane))) {
+        if (transform == null || (!crossDimension && !a.mounted && !b.mounted && quadsClash(a.portalPlane, b.portalPlane))) {
             removePair(cache, pos)
             return
         }
@@ -360,7 +361,7 @@ internal class PortalJobCollector {
         val old = cache.pairs[pos]
         if (old != null && old.a === a) {
             old.updateDestination(b, world, transform, mirror)
-            if (old.indexedBounds != old.cullBox || a.animating || a.isInfinite) cache.unindexed.add(old)
+            if (old.indexedBounds != old.cullBox || a.dynamicGeometry || a.isInfinite) cache.unindexed.add(old)
             return
         }
 
@@ -375,7 +376,7 @@ internal class PortalJobCollector {
     private fun pairIndex(cache: PairCache): PortalPairIndex {
         val existing = cache.index
         if (existing != null && (frame - cache.indexFrame < INDEX_BATCH_FRAMES ||
-                (!cache.indexDirty && cache.unindexed.none { !it.a.animating && !it.a.isInfinite }))) {
+                (!cache.indexDirty && cache.unindexed.none { !it.a.dynamicGeometry && !it.a.isInfinite }))) {
             return existing
         }
 
@@ -384,7 +385,7 @@ internal class PortalJobCollector {
         val static = ArrayList<PairInfo>(cache.pairs.size)
 
         for (pair in cache.pairs.values) {
-            if (pair.a.animating || pair.a.isInfinite) {
+            if (pair.a.dynamicGeometry || pair.a.isInfinite) {
                 cache.unindexed.add(pair)
                 pair.indexedBounds = null
             } else {
@@ -465,6 +466,8 @@ internal class PortalJobCollector {
         for (p in scan) {
             val a = p.a
             if (!p.available || !a.shouldRender || isExit(p)) continue
+            if (!p.mirror && p.world == null && (a.mounted || p.b.mounted) &&
+                coplanar(p.planeA, p.planeB) && quadsClash(p.planeA, p.planeB)) continue
             val cull = p.currentCull()
             val dist = cull.bounds.distanceToSqr(view.pos)
 
@@ -816,13 +819,26 @@ internal class PortalJobCollector {
         val qa = a.quadBox
         val qb = b.quadBox
         if (!qa.intersects(qb)) return false
-        if (!coplanar(a, b)) return true
+
+        if (!coplanar(a, b)) return straddles(a, b) && straddles(b, a)
 
         val axes = OTHER_AXES.getValue(a.axis)
         fun overlap(axis: Direction.Axis) = max(0.0, min(qa.max(axis), qb.max(axis)) - max(qa.min(axis), qb.min(axis)))
         fun area(q: AABB) = (q.max(axes[0]) - q.min(axes[0])) * (q.max(axes[1]) - q.min(axes[1]))
         val shared = overlap(axes[0]) * overlap(axes[1])
         return shared > CLASH_OVERLAP * min(area(qa), area(qb))
+    }
+
+    private fun straddles(quad: PortalPlane, plane: PortalPlane): Boolean {
+        var front = false
+        var back = false
+        for (corner in quad.corners) {
+            val distance = plane.signedDistance(corner)
+            if (distance > CLASH_EPSILON) front = true
+            if (distance < -CLASH_EPSILON) back = true
+            if (front && back) return true
+        }
+        return false
     }
 
     private fun coplanar(a: PortalPlane, b: PortalPlane): Boolean =

@@ -16,6 +16,28 @@ import java.util.UUID
 internal class PortalRouteData : SavedData() {
     private val byPlayer = mutableMapOf<UUID, MutableMap<GlobalPos, GlobalPos>>()
 
+    // Retain moved identities for partners that were unloaded during assembly.
+    private val moved = mutableMapOf<UUID, GlobalPos>()
+
+    fun location(id: UUID): GlobalPos? = moved[id]
+
+    fun relocate(id: UUID, destination: GlobalPos) {
+        if (moved.put(id, destination) != destination) setDirty()
+    }
+
+    fun migrateRoutes(server: MinecraftServer, moves: Map<GlobalPos, GlobalPos>) {
+        if (moves.isEmpty()) return
+        for ((player, routes) in byPlayer.toMap()) {
+            val affected = routes.filter { it.key in moves || it.value in moves }
+            for (master in affected.keys) {
+                if (master in moves) PortalRoutes.setPersonal(server, player, master, null)
+            }
+            for ((master, entrance) in affected) {
+                PortalRoutes.setPersonal(server, player, moves[master] ?: master, moves[entrance] ?: entrance)
+            }
+        }
+    }
+
     fun routes(player: UUID): Map<GlobalPos, GlobalPos> = byPlayer[player].orEmpty()
 
     fun remember(player: UUID, master: GlobalPos, entrance: GlobalPos) {
@@ -42,6 +64,9 @@ internal class PortalRouteData : SavedData() {
             })
         }
         tag.put("routes", list)
+        val locations = ListTag()
+        for ((id, address) in moved) locations.add(writeAddress(address).apply { putUUID("id", id) })
+        tag.put("movedControllers", locations)
         return tag
     }
 
@@ -71,6 +96,10 @@ internal class PortalRouteData : SavedData() {
                 val master = readAddress(entry.getCompound("master")) ?: continue
                 val entrance = readAddress(entry.getCompound("entrance")) ?: continue
                 data.byPlayer.getOrPut(entry.getUUID("player")) { mutableMapOf() }[master] = entrance
+            }
+            for (entry in tag.getList("movedControllers", Tag.TAG_COMPOUND.toInt())) {
+                val record = entry as CompoundTag
+                if (record.hasUUID("id")) data.moved[record.getUUID("id")] = readAddress(record) ?: continue
             }
             return data
         }

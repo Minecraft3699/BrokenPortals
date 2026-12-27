@@ -12,6 +12,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import it.unimi.dsi.fastutil.longs.LongSet
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket
+import dev.dominiklol.brokenportals.impl.compat.sable.SablePortalMount
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
@@ -85,7 +86,7 @@ object FarChunkSender {
 
         val refreshTickets = budget == Int.MAX_VALUE || server.tickCount % TICKET_REFRESH == 0
         val viewed = viewedPortals(server, player, level)
-        val nested = NestedPortalChunks.collect(server, player, level, viewed, refreshTickets)
+        val nested = NestedPortalChunks.collect(server, player, viewed, refreshTickets)
         val view = player.chunkTrackingView
         val wanted = wanted(server, player, level, viewed, nested[level], refreshTickets)
 
@@ -98,7 +99,8 @@ object FarChunkSender {
             if (view.contains(x, z)) {
                 it.remove()
             } else if (!wanted.containsKey(p)) {
-                player.connection.send(ClientboundForgetLevelChunkPacket(ChunkPos(x, z)))
+                val chunk = ChunkPos(x, z)
+                if (!SablePortalMount.isPlot(level, chunk)) player.connection.send(ClientboundForgetLevelChunkPacket(chunk))
                 it.remove()
             }
         }
@@ -122,6 +124,7 @@ object FarChunkSender {
                     val p = keys[i]
                     val x = ChunkPos.getX(p)
                     val z = ChunkPos.getZ(p)
+                    if (SablePortalMount.isPlot(level, ChunkPos(p))) continue
                     val chunk = level.chunkSource.getChunkNow(x, z) ?: continue
                     player.connection.send(ClientboundLevelChunkWithLightPacket(chunk, level.lightEngine, null, null))
                     st.sent.add(p)
@@ -179,7 +182,7 @@ object FarChunkSender {
         }
 
         for (be in viewed) {
-            val own = ChunkPos(be.blockPos)
+            val own = ChunkPos(net.minecraft.core.BlockPos.containing(be.controllerCenter))
             if (refreshTickets) level.chunkSource.addRegionTicket(TICKET, own, PORTAL_TICK_RADIUS, own)
             if (!view.contains(own.x, own.z)) want(own.toLong(), 0)
 

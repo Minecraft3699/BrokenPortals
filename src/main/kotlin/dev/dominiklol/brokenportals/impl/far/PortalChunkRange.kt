@@ -3,6 +3,7 @@ package dev.dominiklol.brokenportals.impl.far
 import dev.dominiklol.brokenportals.impl.routing.PortalRoutes
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
 import net.minecraft.core.BlockPos
+import dev.dominiklol.brokenportals.impl.compat.sable.SablePortalMount
 import net.minecraft.core.SectionPos
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
@@ -31,9 +32,14 @@ internal object PortalChunkRange {
 
         val partner = PortalRoutes.partner(server, be, player)
 
+        // Sable owns plot packets and tickets, even when the controller is temporarily unavailable.
+        val terrain = partner?.controllerCenter ?: Vec3.atCenterOf(dest)
+        val controllerChunk = ChunkPos(BlockPos.containing(terrain))
+        if (SablePortalMount.isPlot(target, controllerChunk)) return null
+
         val focus = partner
             ?.let { p -> be.transformTo(p)?.point(closestPoint(be.worldAabb, eye)) }
-            ?: Vec3.atCenterOf(dest)
+            ?: terrain
         val fc = ChunkPos(BlockPos.containing(focus))
         val exit = partner?.worldAabb ?: AABB(dest)
 
@@ -42,7 +48,7 @@ internal object PortalChunkRange {
         val z0 = max(SectionPos.posToSectionCoord(exit.minZ) - r, fc.z - span)
         val z1 = min(SectionPos.posToSectionCoord(exit.maxZ) + r, fc.z + span)
 
-        return Range(target, ChunkPos(dest), fc, x0, x1, z0, z1)
+        return Range(target, controllerChunk, fc, x0, x1, z0, z1)
     }
 
     fun ticket(range: Range, r: Int) {

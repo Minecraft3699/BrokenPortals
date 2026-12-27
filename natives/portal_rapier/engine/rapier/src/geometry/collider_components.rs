@@ -182,6 +182,10 @@ pub struct ColliderParent {
     /// mass-properties composition (images are massless by construction) nor to
     /// the CCD paths (CCD stays disabled for imaged bodies).
     pub portal_prefix: Option<Pose>,
+    /// Image-space reference point, linear drift there and angular drift (per second).
+    #[cfg(feature = "dim3")]
+    #[cfg_attr(feature = "serde-serialize", serde(default))]
+    pub portal_motion: Option<[crate::math::Vector; 3]>,
 }
 
 impl ColliderParent {

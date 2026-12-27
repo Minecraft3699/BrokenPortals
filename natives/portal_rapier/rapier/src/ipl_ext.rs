@@ -5,6 +5,8 @@
 //! Exposed under the `dev.dominiklol.brokenportals.impl.compat.sable.PortalRapierNatives` Java class (originally IPSable's `ipl.sable.natives.IplRapierNatives`) — sable's own JNI
 //! surface is untouched.
 
+#![allow(non_snake_case)]
+
 use jni::JNIEnv;
 use jni::objects::{JClass, JDoubleArray};
 use jni::sys::{jboolean, jdouble, jint, jlong};
@@ -64,7 +66,8 @@ pub extern "system" fn Java_dev_dominiklol_brokenportals_impl_compat_sable_nativ
     drop(sim);
     let mut rims = IPL_PORTAL_RIMS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
     rims.insert((scene_handle, id), PortalRim {
-        body, positioned: false,
+        body, positioned: false, host: None,
+        scene: std::sync::Arc::downgrade(&scene.sable_data),
     });
     id
 }
@@ -128,18 +131,59 @@ static IPL_PORTAL_RIMS: std::sync::LazyLock<std::sync::RwLock<std::collections::
 static IPL_PORTAL_RIM_IDS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-2);
 
 struct PortalRim {
+    scene: std::sync::Weak<std::sync::RwLock<crate::scene::SableSceneData>>,
     body: RigidBodyHandle,
     positioned: bool,
+    host: Option<RigidBodyHandle>,
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_dominiklol_brokenportals_impl_compat_sable_natives_PortalRapierNatives_setRimHost(
+    _env: JNIEnv, _class: JClass, scene_handle: jlong, rim_id: jint, host_id: jint,
+) -> jboolean {
+    if scene_handle == 0 { return 0; }
+    let scene = unsafe { &*(scene_handle as *const PhysicsScene) };
+    let data = scene.sable_data.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(&host) = data.rigid_bodies.get(&(host_id as LevelColliderID)) else { return 0; };
+    drop(data);
+    let mut rims = IPL_PORTAL_RIMS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(rim) = rims.get_mut(&(scene_handle, rim_id)) else { return 0; };
+    rim.host = Some(host);
+    1
+}
+
+pub enum RimContact {
+    Ordinary,
+    Frame,
+    OwnHost,
+}
+
+pub fn rim_contact(
+    scene: &std::sync::Arc<std::sync::RwLock<crate::scene::SableSceneData>>,
+    a: Option<RigidBodyHandle>,
+    b: Option<RigidBodyHandle>,
+) -> RimContact {
+    let rims = IPL_PORTAL_RIMS.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for rim in rims.values() {
+        if rim.scene.as_ptr() != std::sync::Arc::as_ptr(scene) { continue; }
+        let other = if Some(rim.body) == a {
+            b
+        } else if Some(rim.body) == b {
+            a
+        } else {
+            continue;
+        };
+        return if other.is_some() && other == rim.host {
+            RimContact::OwnHost
+        } else {
+            RimContact::Frame
+        };
+    }
+    RimContact::Ordinary
 }
 
 fn next_portal_rim_id() -> jint {
     IPL_PORTAL_RIM_IDS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed)
-}
-
-pub fn is_portal_rim_body(body: Option<RigidBodyHandle>) -> bool {
-    let Some(body) = body else { return false; };
-    let rims = IPL_PORTAL_RIMS.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    !rims.is_empty() && rims.values().any(|rim| rim.body == body)
 }
 
 #[derive(Debug, Clone)]
@@ -343,6 +387,54 @@ pub extern "system" fn Java_dev_dominiklol_brokenportals_impl_compat_sable_nativ
 
     let (idx, generation) = handle.into_raw_parts();
     ((idx as jlong) << 32) | (generation as jlong)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_dominiklol_brokenportals_impl_compat_sable_natives_PortalRapierNatives_mountedTransitVersion(
+    _env: JNIEnv, _class: JClass,
+) -> jint {
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_dominiklol_brokenportals_impl_compat_sable_natives_PortalRapierNatives_updateImageTransform<'local>(
+    _env: JNIEnv<'local>, _class: JClass<'local>,
+    scene_handle: jlong, body_id: jint, packed: jlong,
+    dx: jdouble, dy: jdouble, dz: jdouble,
+    qx: jdouble, qy: jdouble, qz: jdouble, qw: jdouble,
+    px: jdouble, py: jdouble, pz: jdouble,
+    vx: jdouble, vy: jdouble, vz: jdouble,
+    wx: jdouble, wy: jdouble, wz: jdouble,
+) -> jboolean {
+    use rapier3d::prelude::ColliderHandle;
+    if scene_handle == 0 || body_id < 0 || packed < 0 ||
+        ![dx,dy,dz,qx,qy,qz,qw,px,py,pz,vx,vy,vz,wx,wy,wz].iter().all(|v| v.is_finite()) ||
+        qx*qx + qy*qy + qz*qz + qw*qw < 1.0e-12 {
+        return 0;
+    }
+    let scene = unsafe { &*(scene_handle as *const PhysicsScene) };
+    let data = scene.sable_data.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let id = body_id as LevelColliderID;
+    let Some(&body) = data.rigid_bodies.get(&id) else { return 0; };
+    let image = ColliderHandle::from_raw_parts((packed >> 32) as u32, packed as u32);
+    if !data.level_colliders.get(&id).is_some_and(|info| info.image_colliders.contains(&image)) {
+        return 0;
+    }
+    let mut sim = scene.sim_data.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let sim = &mut *sim;
+    let Some(rb) = sim.rigid_body_set.get_mut(body) else { return 0; };
+    let Some(collider) = sim.collider_set.get_mut(image) else { return 0; };
+    if collider.parent() != Some(body) { return 0; }
+    let vec = |x: f64, y: f64, z: f64| Vec3::new(x as Real, y as Real, z as Real);
+    let prefix = rapier3d::math::Pose {
+        translation: vec(dx,dy,dz),
+        rotation: Quat::from_xyzw(qx as Real,qy as Real,qz as Real,qw as Real).normalize(),
+    };
+    collider.set_portal_prefix(Some(prefix));
+    collider.set_portal_motion(vec(px,py,pz), vec(vx,vy,vz), vec(wx,wy,wz));
+    collider.refresh_portal_prefixed_pose(rb.position());
+    rb.wake_up(true);
+    1
 }
 
 #[unsafe(no_mangle)]

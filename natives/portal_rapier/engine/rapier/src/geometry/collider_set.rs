@@ -215,6 +215,8 @@ impl ColliderSet {
                 handle: parent_handle,
                 pos_wrt_parent: coll.pos.0,
                 portal_prefix: None,
+                #[cfg(feature = "dim3")]
+                portal_motion: None,
             });
         }
 
@@ -290,6 +292,8 @@ impl ColliderSet {
                             handle: new_parent_handle,
                             pos_wrt_parent: Pose::IDENTITY,
                             portal_prefix: None,
+                            #[cfg(feature = "dim3")]
+                            portal_motion: None,
                         })
                     };
 

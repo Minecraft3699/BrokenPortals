@@ -7,7 +7,7 @@ import dev.dominiklol.brokenportals.api.PortalSide
 import dev.dominiklol.brokenportals.api.ServerPortalRegistry
 import dev.dominiklol.brokenportals.api.surface.PortalApi
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
-import dev.dominiklol.brokenportals.impl.block.PortalCrossings
+import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import dev.dominiklol.brokenportals.impl.phys.PortalCollision
 import dev.dominiklol.brokenportals.impl.editor.PortalEditorServer
 import dev.dominiklol.brokenportals.impl.registry.BPItems

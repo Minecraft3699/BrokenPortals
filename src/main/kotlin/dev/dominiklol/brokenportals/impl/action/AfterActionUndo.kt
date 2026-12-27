@@ -3,7 +3,7 @@ package dev.dominiklol.brokenportals.impl.action
 import dev.dominiklol.brokenportals.api.PortalResult
 import dev.dominiklol.brokenportals.api.surface.PortalApi
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
-import dev.dominiklol.brokenportals.impl.block.PortalCrossings
+import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import dev.dominiklol.brokenportals.impl.routing.PortalRouteData
 import dev.dominiklol.brokenportals.impl.routing.PortalRoutes
 import net.minecraft.core.BlockPos

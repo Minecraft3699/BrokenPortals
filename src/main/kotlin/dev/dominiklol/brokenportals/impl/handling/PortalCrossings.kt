@@ -1,6 +1,7 @@
-package dev.dominiklol.brokenportals.impl.block
+package dev.dominiklol.brokenportals.impl.handling
 
 import dev.dominiklol.brokenportals.api.ServerPortalRegistry
+import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import net.minecraft.core.SectionPos
 import net.minecraft.server.level.ServerLevel
@@ -43,19 +44,27 @@ internal object PortalCrossings {
         val index = index(level, now)
         if (index.isEmpty) return
 
+        val mounts = index.always.filter { it.mounted }
+        for (portal in mounts) portal.refreshMount(level)
+        val sweeping = mounts.filter { portal ->
+            val before = portal.previousMountedPlane
+            before != null && (before.center != portal.portalPlane.center || before.normal != portal.portalPlane.normal)
+        }
+
         var hits: ArrayList<Pair<Entity, List<PortalControllerBlockEntity>>>? = null
         val candidates = ArrayList<PortalControllerBlockEntity>()
 
         for (entity in level.allEntities) {
             if (entity is ServerPlayer || entity.isPassenger || entity.isRemoved) continue
-            if (entity.x == entity.xo && entity.y == entity.yo && entity.z == entity.zo) continue
+            val stationary = entity.x == entity.xo && entity.y == entity.yo && entity.z == entity.zo
+            if (stationary && sweeping.isEmpty()) continue
 
             val h = PortalControllerBlockEntity.crossHeight(entity)
             val from = Vec3(entity.xo, entity.yo + h, entity.zo)
             val to = Vec3(entity.x, entity.y + h, entity.z)
 
             candidates.clear()
-            gather(index, from, to, candidates)
+            if (stationary) candidates.addAll(sweeping) else gather(index, from, to, candidates)
             if (candidates.isEmpty()) continue
 
             val crossed = candidates.filter { it.crossedBy(from, to) }
@@ -65,7 +74,7 @@ internal object PortalCrossings {
             (hits ?: ArrayList<Pair<Entity, List<PortalControllerBlockEntity>>>().also { hits = it }) += entity to ordered
         }
 
-        hits?.forEach { (entity, portals) ->
+        hits?.forEach { [entity, portals] ->
             if (entity.isRemoved) return@forEach
             for (portal in portals) {
                 if (portal.isRemoved || portal.level !== level) continue
@@ -76,7 +85,7 @@ internal object PortalCrossings {
 
     private fun crossingT(portal: PortalControllerBlockEntity, from: Vec3, to: Vec3): Double {
         val plane = portal.portalPlane
-        val a = plane.signedDistance(from)
+        val a = plane.signedDistance(portal.relativeStart(from))
         val b = plane.signedDistance(to)
         return if (a == b) 0.0 else a / (a - b)
     }
@@ -122,7 +131,7 @@ internal object PortalCrossings {
             if (portal.isRemoved || portal.exitOnly) continue
             all += portal
             val box = portal.worldAabb.inflate(PortalControllerBlockEntity.SEARCH_MARGIN)
-            if (portal.animating ||
+            if (portal.dynamicGeometry ||
                 maxOf(box.xsize, box.ysize, box.zsize) > PortalControllerBlockEntity.MAX_BOX_SEARCH_SIZE
             ) {
                 always += portal

@@ -174,7 +174,7 @@ internal object PortalOcclusionQueries {
         level: ClientLevel, view: PortalRenderer.View, entrance: PortalControllerBlockEntity,
         plane: PortalPlane, dist: Double, clip: List<Vector4f>?,
     ): Boolean {
-        if (!enabled || !view.occlusionEnabled || !PortalRenderer.occlusionCheck || entrance.animating ||
+        if (!enabled || !view.occlusionEnabled || !PortalRenderer.occlusionCheck || entrance.dynamicGeometry ||
             entrance.isInfinite || dist < PortalRenderer.nearKeepDistance * PortalRenderer.nearKeepDistance) return false
         val record = history.getOrPut(Key(level, view.occlusionPath, entrance, view.occlusionIris)) { History() }
         record.lastSeen = frame

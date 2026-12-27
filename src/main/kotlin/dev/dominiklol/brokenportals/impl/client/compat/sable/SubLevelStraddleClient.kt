@@ -21,6 +21,8 @@ import net.thebrokenscript.brokencore.api.event.game.ClientEvents
 import net.thebrokenscript.brokencore.api.platform.PlatformUtil
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
 import dev.dominiklol.brokenportals.impl.client.crossdim.ClientDimensions
+import dev.dominiklol.brokenportals.impl.action.PortalMotions
+import dev.dominiklol.brokenportals.impl.client.handling.PortalRouteClient
 import dev.dominiklol.brokenportals.impl.compat.sable.StraddleEntities
 import dev.dominiklol.brokenportals.impl.compat.sable.StraddleImages
 import dev.dominiklol.brokenportals.impl.compat.sable.SubLevelStraddle
@@ -42,6 +44,7 @@ object SubLevelStraddleClient {
     class Clip(@JvmField val p: Vec3, @JvmField val n: Vec3)
 
     class View(val portal: Long, var real: Clip, var q: Quaterniond, var t: Vector3d, var image: Clip) {
+        var movingSide = 0.0
         var crossDim = false
 
         var exitDim: ResourceKey<Level>? = null
@@ -84,6 +87,7 @@ object SubLevelStraddleClient {
         version++
         if (m.kind == SubLevelStraddleSync.START) {
             val fresh = fromData(m.portal, m.data).also {
+                it.movingSide = m.data.getOrNull(13) ?: 0.0
                 it.crossDim = true
                 it.exitDim = level.dimension()
                 it.seenAt = level.gameTime
@@ -98,10 +102,10 @@ object SubLevelStraddleClient {
     }
 
     private inline fun forEachRemote(action: (ClientSubLevel, View) -> Unit) {
-        for ((dim, byId) in remote) {
+        for ([dim, byId] in remote) {
             val world = ClientDimensions.get(dim) ?: continue
             val container = SubLevelContainer.getContainer(world.level) ?: continue
-            for ((id, list) in byId) {
+            for ([id, list] in byId) {
                 val sub = container.getSubLevel(id) as? ClientSubLevel ?: continue
                 if (sub.isRemoved) continue
                 for (v in list) action(sub, v)
@@ -126,7 +130,7 @@ object SubLevelStraddleClient {
         val home = level
         val container = home?.let { SubLevelContainer.getContainer(it) }
         if (home != null && into !== home && container != null) {
-            for ((id, list) in views) {
+            for ([id, list] in views) {
                 for (v in list) {
                     if (!v.crossDim || v.ended || v.exitDim != dim) continue
                     val sub = container.getSubLevel(id) as? ClientSubLevel ?: continue
@@ -162,6 +166,7 @@ object SubLevelStraddleClient {
             SubLevelStraddleSync.START -> {
                 val entrance = level.getBlockEntity(BlockPos.of(m.portal)) as? PortalControllerBlockEntity
                 val fresh = fromData(m.portal, m.data).also {
+                    it.movingSide = m.data.getOrNull(13) ?: 0.0
                     it.crossDim = entrance?.isCrossDimension == true
                     it.exitDim = if (it.crossDim) entrance?.linkedDim else null
                 }
@@ -169,6 +174,7 @@ object SubLevelStraddleClient {
                     list += fresh.also { it.seenAt = now }
                 } else if (!existing.ended) {
                     existing.real = fresh.real; existing.image = fresh.image; existing.q = fresh.q; existing.t = fresh.t
+                    existing.movingSide = fresh.movingSide
                     existing.crossDim = fresh.crossDim
                     existing.exitDim = fresh.exitDim
                     existing.seenAt = now
@@ -185,7 +191,16 @@ object SubLevelStraddleClient {
 
             SubLevelStraddleSync.FLIP -> {
                 val view = existing ?: fromData(m.portal, m.data).also { list += it }
-                if (!view.ended) view.flip()
+                if (!view.ended) {
+                    if (view.movingSide != 0.0) {
+                        val final = fromData(m.portal, m.data)
+                        view.real = final.real
+                        view.image = final.image
+                        view.q = final.q
+                        view.t = final.t
+                    }
+                    view.flip()
+                }
                 view.ended = true
                 view.endedAt = now
                 view.seenAt = now
@@ -290,7 +305,7 @@ object SubLevelStraddleClient {
         private fun current(): Map<UUID, List<StraddleImages.Image>> {
             if (builtFor != version) {
                 builtFor = version
-                byId = views.mapValues { (_, list) ->
+                byId = views.mapValues { [_, list] ->
                     list.map { v ->
                         StraddleImages.Image(
                             v.portal, v.real.p, v.real.n.scale(-1.0),
@@ -314,7 +329,7 @@ object SubLevelStraddleClient {
             if (views.isNotEmpty() && level === this@SubLevelStraddleClient.level) {
                 val container = SubLevelContainer.getContainer(level)
                 if (container != null) {
-                    for ((id, images) in current()) {
+                    for ([id, images] in current()) {
                         val sub = container.getSubLevel(id) ?: continue
                         if (!sub.isRemoved) out[sub] = images
                     }
@@ -350,10 +365,38 @@ object SubLevelStraddleClient {
         }
     }
 
+    // Resolve against the very same interpolated planes used by the portal renderer.
+    private fun refreshMovingViews() {
+        if (isEmpty()) return
+        fun update(world: ClientLevel, v: View) {
+            if (v.ended || v.movingSide == 0.0) return
+            val pos = BlockPos.of(v.portal)
+            if (!world.isLoaded(pos)) return
+            val a = world.getBlockEntity(pos) as? PortalControllerBlockEntity ?: return
+            val b = PortalRouteClient.partner(a, personal = false) ?: return
+            val transform = a.transformTo(b) ?: return
+            val plane = a.portalPlane
+            val direction = plane.normal.scale(v.movingSide)
+            val point = plane.center.add(direction.scale(CUT_DEPTH))
+            v.real = Clip(point, direction.scale(-1.0))
+            v.image = Clip(transform.point(point), transform.vector(direction))
+            v.q = transform.rotationQuaternionDouble()
+            val t = transform.point(Vec3.ZERO)
+            v.t.set(t.x, t.y, t.z)
+            version++
+        }
+        level?.let { world -> for (list in views.values) for (v in list) update(world, v) }
+        for ([dim, byId] in remote) {
+            val world = ClientDimensions.get(dim)?.level ?: continue
+            for (list in byId.values) for (v in list) update(world, v)
+        }
+    }
+
     private fun hook() {
         StraddleImages.client = Images
         if (hooked) return
         hooked = true
+        PortalMotions.afterClientFrame = ::refreshMovingViews
         ClientEvents.TICK_END.on { tick() }
     }
 
@@ -371,7 +414,7 @@ object SubLevelStraddleClient {
         val container = SubLevelContainer.getContainer(level)
         val it = views.entries.iterator()
         while (it.hasNext()) {
-            val (id, list) = it.next()
+            val [id, list] = it.next()
             val sub = container?.allSubLevels?.firstOrNull { s -> s.uniqueId == id }
             val before = list.size
             list.removeIf { v ->

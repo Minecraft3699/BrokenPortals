@@ -41,7 +41,7 @@ object PortalInteractServer {
         val entryDistance = a.portalPlane.signedDistance(eye)
 
         if (!PortalInteract.acceptsEntry(a, eye)) {
-            return reject(player, action, "entrance unavailable: side=${a.side}, distance=$entryDistance, moving=${a.animating}")
+            return reject(player, action, "entrance unavailable: side=${a.side}, distance=$entryDistance, moving=${a.dynamicGeometry}")
         }
 
         if (abs(entryDistance) > MAX_PORTAL_DISTANCE) return reject(player, action, "entrance out of range: $entryDistance")
@@ -66,9 +66,9 @@ object PortalInteractServer {
 
         val cross = dest !== home
         val virtualEye = transform.point(eye)
-        val (yaw, pitch) = transform.rotateLook(player.yRot, player.xRot)
+        val [yaw, pitch] = transform.rotateLook(player.yRot, player.xRot)
         if (PortalInteract.trace) LOGGER.info("[portal-interact] server dispatching {} from {} to {}: entry distance={}, moving={}/{}, virtual eye={}",
-            packet.javaClass.simpleName, action.portal, action.destination, entryDistance, a.animating, b.animating, virtualEye)
+            packet.javaClass.simpleName, action.portal, action.destination, entryDistance, a.dynamicGeometry, b.dynamicGeometry, virtualEye)
 
         val pose = VirtualPose.enter(player, if (cross) dest else null, virtualEye.subtract(0.0, player.eyeHeight.toDouble(), 0.0), yaw, pitch)
         val menuBefore = player.containerMenu
@@ -89,7 +89,7 @@ object PortalInteractServer {
                 ack.`bp$setAckBlockChangesUpTo`(maxOf(ackBefore, ack.`bp$getAckBlockChangesUpTo`()))
             }
 
-            for ((pos, before) in blockTrace) {
+            for ([pos, before] in blockTrace) {
                 LOGGER.info("[portal-interact] block {} after handler: {} -> {}", pos, before,
                     if (dest.isLoaded(pos)) dest.getBlockState(pos) else null)
             }

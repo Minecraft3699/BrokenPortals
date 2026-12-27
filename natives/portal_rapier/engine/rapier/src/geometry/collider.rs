@@ -409,6 +409,23 @@ impl Collider {
         }
     }
 
+    /// Update the moving reference frame without replacing the image collider.
+    #[cfg(feature = "dim3")]
+    pub fn set_portal_motion(&mut self, origin: Vector, linear: Vector, angular: Vector) {
+        if let Some(parent) = self.parent.as_mut() {
+            parent.portal_motion = Some([origin, linear, angular]);
+        }
+    }
+
+    /// Velocity caused by the transform alone, evaluated in image coordinates.
+    pub fn portal_drift(&self, point: Vector) -> Vector {
+        #[cfg(feature = "dim3")]
+        if let Some([origin, linear, angular]) = self.parent.as_ref().and_then(|p| p.portal_motion) {
+            return linear + angular.cross(point - origin);
+        }
+        Vector::ZERO
+    }
+
     /// Recompose this image from its parent immediately after insertion. A new
     /// collider has no parent-position change yet, so waiting for a later body move
     /// leaves it at identity for one broad-phase step.

@@ -48,7 +48,6 @@ object NestedPortalChunks {
     fun collect(
         server: MinecraftServer,
         player: ServerPlayer,
-        home: ServerLevel,
         viewed: List<PortalControllerBlockEntity>,
         refreshTickets: Boolean,
     ): Map<ServerLevel, Want> {
@@ -82,8 +81,8 @@ object NestedPortalChunks {
                 range.level.resetEmptyTime()
                 val penalty = (step.depth - 1) * DEPTH_PENALTY
 
-                out.getOrPut(step.level) { Want(step.level, ChunkPos(q.blockPos)) }
-                    .add(ChunkPos(q.blockPos).toLong(), penalty)
+                val own = ChunkPos(net.minecraft.core.BlockPos.containing(q.controllerCenter))
+                out.getOrPut(step.level) { Want(step.level, own) }.add(own.toLong(), penalty)
 
                 val w = out.getOrPut(range.level) { Want(range.level, range.focus) }
                 PortalChunkRange.forEachChunk(range) { key, d -> w.add(key, d + penalty) }

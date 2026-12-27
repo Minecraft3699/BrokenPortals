@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.api.client
 
+import dev.dominiklol.brokenportals.impl.action.PortalMotions
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
 import dev.dominiklol.brokenportals.impl.routing.PortalLinkMode
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
@@ -96,11 +97,17 @@ object ClientPortalRegistry {
 
         for (be in controllers) {
             if (be.isRemoved || be.level !== level) continue
+
+            if (!be.mounted) {
+                be.refreshMount(level)
+                if (be.mounted) PortalMotions.track(be)
+            }
+
             if (be.linkMode != PortalLinkMode.MASTER && !be.mirror && be.linked == null && be.linkedPos == null) continue
             list += be
 
             val box = be.worldAabb
-            if (be.animating || maxOf(box.xsize, box.ysize, box.zsize) > MAX_INDEXED_SIZE) {
+            if (be.dynamicGeometry || maxOf(box.xsize, box.ysize, box.zsize) > MAX_INDEXED_SIZE) {
                 always += be
                 continue
             }

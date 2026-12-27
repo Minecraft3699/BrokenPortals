@@ -90,8 +90,9 @@ object PortalEditorServer {
         if (!player.isCreative) return null
         val level = player.serverLevel()
         if (!level.isLoaded(pos) || !player.mayInteract(level, pos)) return null
-        if (player.distanceToSqr(Vec3.atCenterOf(pos)) > MAX_DISTANCE * MAX_DISTANCE) return null
-        return level.getBlockEntity(pos) as? PortalControllerBlockEntity
+        val controller = level.getBlockEntity(pos) as? PortalControllerBlockEntity ?: return null
+        if (player.distanceToSqr(controller.controllerCenter) > MAX_DISTANCE * MAX_DISTANCE) return null
+        return controller
     }
 
     private fun send(player: ServerPlayer, be: PortalControllerBlockEntity, open: Boolean, extra: List<StatusLine>) {

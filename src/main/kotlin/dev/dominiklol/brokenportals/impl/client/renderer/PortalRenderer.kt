@@ -82,7 +82,6 @@ import kotlin.math.*
  * This is the main class for portal rendering system for our portal controller and extender blocks, it's quite a mess, but it works relatively well
  * limitations:
  * - fabulous graphics don't work with this rendering, and probably never will
- * - portals aren't placeable onto Sable/Create: Aeronautics contraptions due to system limitations (Use Immersive Portals: Aeronautics for that)
  */
 
 @Suppress("TYPE_MISMATCH_BASED_ON_JAVA_ANNOTATIONS")
@@ -1110,7 +1109,7 @@ object PortalRenderer {
             childView.occlusionPath = PortalOcclusionQueries.Path(view.occlusionPath, job.a, job.b)
             childView.occlusionIris = irisMode
             childView.occlusionEnabled = view.occlusionEnabled && twistBounds == null &&
-                job.a?.animating != true && !job.b.animating
+                job.a?.dynamicGeometry != true && !job.b.dynamicGeometry
             childJobs = jobCollector.collectJobs(ctx.level, childView)
             if (irisMode && IrisCompat.portalPlaceholders) childRendered = irisRenderedJobs(childView, childJobs)
         }

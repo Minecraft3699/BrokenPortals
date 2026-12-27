@@ -346,7 +346,8 @@ object PortalCollision {
             val level = target.level ?: continue
             val forward = source.transformTo(target) ?: continue
             val aligned = preservesAxes(forward)
-            if (!aligned && !source.orientedCollision && !source.rotateAperture && !target.rotateAperture) continue
+            if (!aligned && !source.orientedCollision && !source.rotateAperture && !target.rotateAperture &&
+                !source.mounted && !target.mounted) continue
             val inverse = target.transformTo(source) ?: continue
 
             val actualAperture = surface.oriented || target.portalPlane.oriented

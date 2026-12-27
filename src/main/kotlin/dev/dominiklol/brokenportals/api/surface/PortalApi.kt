@@ -5,7 +5,7 @@ import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
 import dev.dominiklol.brokenportals.impl.ForceRuntimeInit
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlock
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
-import dev.dominiklol.brokenportals.impl.block.PortalCrossings
+import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import dev.dominiklol.brokenportals.impl.client.handling.PortalRouteClient
 import dev.dominiklol.brokenportals.impl.compat.simulated.PortalSubLevelGuard
 import dev.dominiklol.brokenportals.impl.far.FarChunkSender
@@ -553,7 +553,8 @@ object PortalApi {
         if (a.isRemoved || b.isRemoved) return err(PortalFailure.NOT_A_PORTAL)
 
         val d = b.blockPos.subtract(a.blockPos)
-        if (!validLinkOffset(a.orientation, d) || !validLinkOffset(b.orientation, a.blockPos.subtract(b.blockPos))) {
+        if (!a.mounted && !b.mounted &&
+            (!validLinkOffset(a.orientation, d) || !validLinkOffset(b.orientation, a.blockPos.subtract(b.blockPos)))) {
             return err(PortalFailure.OUT_OF_RANGE)
         }
 
@@ -839,7 +840,7 @@ object PortalApi {
             return err(PortalFailure.NOT_LINKED)
         }
 
-        if (partner != null) {
+        if (partner != null && !portal.mounted && !partner.mounted) {
             val toPartner = partner.blockPos.subtract(pos)
             if (!validLinkOffset(portal.orientation, toPartner) ||
                 !validLinkOffset(partner.orientation, pos.subtract(partner.blockPos))
@@ -916,7 +917,7 @@ object PortalApi {
 
         if (portal.linkedPos != null && partner == null) return err(PortalFailure.NOT_LOADED)
 
-        if (partner != null && !validLinkOffset(orientation, partner.blockPos.subtract(portal.blockPos))) {
+        if (partner != null && !portal.mounted && !partner.mounted && !validLinkOffset(orientation, partner.blockPos.subtract(portal.blockPos))) {
             return err(PortalFailure.OUT_OF_RANGE)
         }
 
@@ -926,7 +927,7 @@ object PortalApi {
         val center = portal.portalBox.center
         val inverse = orientation.matrix.transpose()
 
-        val offset = inverse.transform(center.subtract(Vec3.atCenterOf(portal.blockPos)))
+        val offset = inverse.transform(portal.localVector(center.subtract(portal.controllerCenter)))
             .subtract(oldShift).subtract(0.0, 0.0, portal.planeOffset)
 
         if (maxOf(abs(offset.x), abs(offset.y), abs(offset.z)) > 64.0) return err(PortalFailure.OUT_OF_RANGE)

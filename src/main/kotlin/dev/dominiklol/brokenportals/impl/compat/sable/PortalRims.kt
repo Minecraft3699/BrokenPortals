@@ -101,6 +101,15 @@ object PortalRims {
                 -1
             }
             if (id == -1) return
+            if (portal.mounted) {
+                val host = dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.getContaining(level, portal.blockPos)
+                    as? dev.ryanhcode.sable.sublevel.ServerSubLevel
+                if (host == null || !PortalRapierNatives.mountedTransit ||
+                    !PortalRapierNatives.setRimHost(scene, id, host.runtimeId)) {
+                    PortalRapierNatives.removePortalRim(scene, id)
+                    return
+                }
+            }
             place(scene, id, g)
             rims[key] = Rim(scene, id, g, now)
         }

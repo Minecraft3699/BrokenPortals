@@ -3,6 +3,7 @@ package dev.dominiklol.brokenportals.impl.crossdim
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import it.unimi.dsi.fastutil.longs.LongSet
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket
+import dev.dominiklol.brokenportals.impl.compat.sable.SablePortalMount
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
 import net.minecraft.resources.ResourceKey
 import net.minecraft.server.MinecraftServer
@@ -45,7 +46,7 @@ object CrossDimSender {
         val st = State(player, newHome)
         var destHeld: LongSet = LongOpenHashSet()
         if (prev != null && prev.player === player) {
-            for ((dim, ds) in prev.dims) {
+            for ([dim, ds] in prev.dims) {
                 if (dim == newHome.dimension()) {
                     destHeld = ds.sent
                     ds.entities.release()
@@ -104,13 +105,16 @@ object CrossDimSender {
 
         val dimIt = st.dims.entries.iterator()
         while (dimIt.hasNext()) {
-            val (dim, ds) = dimIt.next()
+            val [dim, ds] = dimIt.next()
             val want = wanted[dim]
             val it = ds.sent.iterator()
             while (it.hasNext()) {
                 val p = it.nextLong()
                 if (want == null || !want.chunks.containsKey(p)) {
-                    CrossDimPackets.sendWrapped(player, dim, ClientboundForgetLevelChunkPacket(ChunkPos(p)))
+                    val chunk = ChunkPos(p)
+                    if (!SablePortalMount.isPlot(ds.level, chunk)) {
+                        CrossDimPackets.sendWrapped(player, dim, ClientboundForgetLevelChunkPacket(chunk))
+                    }
                     it.remove()
                 }
             }
@@ -122,16 +126,16 @@ object CrossDimSender {
         }
 
         var budget = budgetIn
-        for ((dim, want) in wanted) {
+        for ([dim, want] in wanted) {
             var ds = st.dims[dim]
             if (ds == null) {
                 ds = DimState(want.level, player)
                 st.dims[dim] = ds
                 CrossDimPackets.sendOpen(player, openPayload(want.level, want.center))
             }
-            for ((p, _) in want.chunks.entries.sortedBy { it.value }) {
+            for ([p, _] in want.chunks.entries.sortedBy { it.value }) {
                 if (budget <= 0) break
-                if (ds.sent.contains(p)) continue
+                if (ds.sent.contains(p) || SablePortalMount.isPlot(want.level, ChunkPos(p))) continue
                 val chunk = want.level.chunkSource.getChunkNow(ChunkPos.getX(p), ChunkPos.getZ(p)) ?: continue
                 CrossDimPackets.sendWrapped(
                     player, dim, ClientboundLevelChunkWithLightPacket(chunk, want.level.lightEngine, null, null)
@@ -187,10 +191,10 @@ object CrossDimSender {
                 if (old == null || d < old) w.chunks[key] = d
             }
         }
-        for ((level, n) in nested) {
+        for ([level, n] in nested) {
             if (level === home) continue
             val w = out.getOrPut(level.dimension()) { Wanted(level, n.focus) }
-            for ((key, d) in n.chunks) {
+            for ([key, d] in n.chunks) {
                 val old = w.chunks[key]
                 if (old == null || d < old) w.chunks[key] = d
             }

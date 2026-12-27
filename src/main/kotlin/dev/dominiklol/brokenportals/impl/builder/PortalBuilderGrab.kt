@@ -64,7 +64,7 @@ internal object PortalBuilderGrab {
             val distance = intersection(plane, eye, look, bestDistance) ?: continue
             bestDistance = distance
             val point = eye.add(look.scale(distance))
-            best = Pick(portal, Grip(distance, point.subtract(plane.center)))
+            best = Pick(portal, Grip(distance, portal.localVector(point.subtract(plane.center))))
         }
         if (best != null) return best
 
@@ -86,9 +86,9 @@ internal object PortalBuilderGrab {
         portal: PortalControllerBlockEntity, grip: Grip, eye: Vec3, look: Vec3, snap: Snap = Snap.OFF,
     ): Placement {
         val plane = portal.portalPlane
-        val target = eye.add(look.scale(grip.distance)).subtract(grip.offset)
+        val target = eye.add(look.scale(grip.distance)).subtract(portal.worldVector(grip.offset))
         val delta = snapDelta(plane, target.subtract(plane.center), snap)
-        val local = portal.orientation.matrix.transpose().transform(delta)
+        val local = portal.orientation.matrix.transpose().transform(portal.localVector(delta))
         return Placement(portal.shift.add(local), plane.copy(box = plane.box.move(delta)))
     }
 
