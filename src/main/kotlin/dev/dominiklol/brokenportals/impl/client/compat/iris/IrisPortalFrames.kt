@@ -134,6 +134,21 @@ object IrisPortalFrames {
 
     private fun counter() = SystemTimeUniforms.COUNTER as IrisFrameCounterAccessor
 
+    private var drawingSky = false
+
+    @JvmStatic
+    fun renderSkyUnclipped(draw: Runnable) {
+        if (!inFrame || drawingSky || !PortalClip.isActive()) return draw.run()
+        drawingSky = true
+        try {
+            PortalClip.onProgramUnbound()
+            draw.run()
+        } finally {
+            drawingSky = false
+            PortalClip.onProgramBound(GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM))
+        }
+    }
+
     fun beginBatch(mc: Minecraft) {
         if (batchOpen) return
         batchOpen = true
@@ -141,7 +156,10 @@ object IrisPortalFrames {
         profiler.push("iris_batch_begin")
         trackers.clear()
         PortalClip.forgetPrograms()
-        PortalClip.suppressed = BooleanSupplier { IrisCompat.renderingShadowPass() }
+        PortalClip.suppressed = BooleanSupplier {
+            IrisCompat.renderingShadowPass() || drawingSky ||
+                Iris.getPipelineManager().pipelineNullable?.phase?.name == "SKY"
+        }
 
         val main = mc.mainRenderTarget
         val b = backup ?: TextureTarget(main.width, main.height, true, Minecraft.ON_OSX).also { backup = it }
@@ -384,6 +402,9 @@ object IrisPortalFrames {
 
     private fun clearMainTarget() {
         DepthColorStorage.unlockDepthColor()
+        // The preceding stencil layer copies its depth with GL_ALWAYS.
+        RenderSystem.enableDepthTest()
+        RenderSystem.depthFunc(GL11.GL_LEQUAL)
         RenderSystem.depthMask(true)
         RenderSystem.colorMask(true, true, true, true)
         RenderSystem.clearDepth(1.0)

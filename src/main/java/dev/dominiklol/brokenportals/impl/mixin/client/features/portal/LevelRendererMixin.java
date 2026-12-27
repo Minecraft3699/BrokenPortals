@@ -3,6 +3,8 @@ package dev.dominiklol.brokenportals.impl.mixin.client.features.portal;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.dominiklol.brokenportals.impl.client.camera.PortalCamera;
+import dev.dominiklol.brokenportals.impl.client.compat.iris.IrisPortalFrames;
+import dev.dominiklol.brokenportals.impl.client.renderer.PortalClip;
 import dev.dominiklol.brokenportals.impl.client.renderer.PortalGeometryInterpolation;
 import dev.dominiklol.brokenportals.impl.client.renderer.PortalFrameCaps;
 import net.minecraft.client.*;
@@ -46,18 +48,18 @@ public abstract class LevelRendererMixin {
         PortalRenderer.beforeMainTerrain((LevelRenderer) (Object) this, camera, frustumMatrix, projectionMatrix);
     }
 
-    @Inject(
-        method = "renderLevel",
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/LevelRenderer;renderSky(Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;FLnet/minecraft/client/Camera;ZLjava/lang/Runnable;)V",
-            shift = At.Shift.AFTER
-        )
-    )
-    private void bp$capturePortalSky(DeltaTracker deltaTracker, boolean renderBlockOutline, Camera camera,
-                                     GameRenderer gameRenderer, LightTexture lightTexture,
-                                     Matrix4f frustumMatrix, Matrix4f projectionMatrix, CallbackInfo ci) {
-        PortalRenderer.captureSky();
+    @WrapOperation(method = "renderLevel", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/LevelRenderer;renderSky(Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;FLnet/minecraft/client/Camera;ZLjava/lang/Runnable;)V"))
+    private void bp$renderPortalSky(LevelRenderer renderer, Matrix4f view, Matrix4f projection,
+                                    float partial, Camera camera, boolean foggy, Runnable fog,
+                                    Operation<Void> original) {
+        if (PortalClip.isActive()) {
+            IrisPortalFrames.renderSkyUnclipped(() ->
+                original.call(renderer, view, projection, partial, camera, foggy, fog));
+        } else {
+            original.call(renderer, view, projection, partial, camera, foggy, fog);
+            PortalRenderer.captureSky();
+        }
     }
 
     @Inject(method = "renderLevel", at = @At("HEAD"))
