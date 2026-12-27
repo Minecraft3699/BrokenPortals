@@ -219,7 +219,7 @@ internal object PortalMobAi {
         ClipContext(from, to, Block.COLLIDER, Fluid.NONE, mob) {
 
         override fun getBlockShape(state: BlockState, level: BlockGetter, pos: BlockPos): VoxelShape =
-            PortalCollision.apertureShape(portal, pos, super.getBlockShape(state, level, pos))
+            PortalCollision.apertureRayShape(portal, pos, super.getBlockShape(state, level, pos), getFrom(), getTo())
     }
 
     private fun clear(level: ServerLevel, mob: Mob, portal: PortalControllerBlockEntity, from: Vec3, to: Vec3): Boolean =
@@ -308,7 +308,7 @@ internal object PortalMobAi {
             val last = BlockPos.containing(area.maxX, area.maxY, area.maxZ)
             for (pos in BlockPos.betweenClosed(first, last)) {
                 val shape = level.getBlockState(pos).getCollisionShape(level, pos, context)
-                val clipped = PortalCollision.apertureShape(portal, pos, shape)
+                val clipped = PortalCollision.apertureShape(portal, pos, shape, box)
                 if (clipped.toAabbs().any { it.move(pos).intersects(box) }) return false
             }
         }

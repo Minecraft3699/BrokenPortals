@@ -212,15 +212,32 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
         val plane = be.portalPlane
         // The block entity pose stack already includes the ship transform.
         fun relative(world: Vec3) = be.localVector(world.subtract(be.controllerCenter)).add(center)
-        if (!be.mounted) {
+
+        fun orientedBox(box: AABB, color: Color) {
+            val vertices = Array(8) { i ->
+                val x = if ((i and 1) == 0) box.minX else box.maxX
+                val y = if ((i and 2) == 0) box.minY else box.maxY
+                val z = if ((i and 4) == 0) box.minZ else box.maxZ
+                relative(plane.toWorld(Vec3(x, y, z)))
+            }
+
+            for (i in vertices.indices) {
+                for (bit in intArrayOf(1, 2, 4)) {
+                    if ((i and bit) == 0) line(lines(), pose, vertices[i], vertices[i or bit], color)
+                }
+            }
+        }
+
+        if (plane.oriented) {
+            if (plane.box.min(plane.axis) < plane.box.max(plane.axis)) orientedBox(plane.box, MAGENTA)
+        } else {
             val planeBox = visible(plane.worldBox, be.blockPos, be).move(origin.reverse())
             LevelRenderer.renderLineBox(poseStack, lines(), planeBox, 1f, 0.3f, 1f, 1f)
         }
 
         if (be.passThrough && be.thicknessBox != null) {
-            val collision = be.collisionBox
-            val offset = if (be.mounted) relative(plane.center).subtract(plane.center) else origin.reverse()
-            LevelRenderer.renderLineBox(poseStack, lines(), collision.move(offset), 0.25f, 1f, 0.35f, 1f)
+            if (plane.oriented) orientedBox(be.collisionBox, GREEN)
+            else LevelRenderer.renderLineBox(poseStack, lines(), be.collisionBox.move(origin.reverse()), 0.25f, 1f, 0.35f, 1f)
         }
 
         if (plane.oriented) {

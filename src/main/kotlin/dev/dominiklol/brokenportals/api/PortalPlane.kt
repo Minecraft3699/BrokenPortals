@@ -39,7 +39,7 @@ data class PortalPlane @JvmOverloads constructor(val box: AABB, val axis: Direct
         if (frame == null) box else transformedBounds(box)
     }
 
-    private fun transformedBounds(b: AABB): AABB {
+    internal fun transformedBounds(b: AABB): AABB {
         val points = ArrayList<Vec3>(8)
         for (x in listOf(b.minX, b.maxX)) for (y in listOf(b.minY, b.maxY)) for (z in listOf(b.minZ, b.maxZ))
             points += toWorld(Vec3(x, y, z))
