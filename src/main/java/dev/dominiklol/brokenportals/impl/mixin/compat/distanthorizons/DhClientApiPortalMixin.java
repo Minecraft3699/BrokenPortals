@@ -11,6 +11,7 @@ import com.seibel.distanthorizons.core.util.math.DhMat4f;
 import dev.dominiklol.brokenportals.api.client.surface.PortalClientApi;
 import dev.dominiklol.brokenportals.impl.client.compat.dh.DhPortalCompat;
 import dev.dominiklol.brokenportals.impl.client.compat.dh.DhPortalLods;
+import dev.dominiklol.brokenportals.impl.client.compat.dh.IrisDh;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -25,6 +26,13 @@ public abstract class DhClientApiPortalMixin {
             DhPortalLods.onMainLods();
             return;
         }
+        if (IrisDh.inPortal()) {
+            if (!IrisDh.allowed()) {
+                IrisDh.clearDepth();
+                ci.cancel();
+            }
+            return;
+        }
         if (!DhPortalLods.beforePortalLods()) ci.cancel();
     }
 
@@ -33,7 +41,14 @@ public abstract class DhClientApiPortalMixin {
         if (PortalClientApi.isRenderingPortal()) DhPortalLods.afterPortalLods();
     }
 
-    @Inject(method = {"renderDeferredLodsForShaders", "renderFadeOpaque"}, at = @At("HEAD"), cancellable = true)
+    @Inject(method = "renderDeferredLodsForShaders", at = @At("HEAD"), cancellable = true)
+    private void bp$deferredInPortals(CallbackInfo ci) {
+        if (!PortalClientApi.isRenderingPortal()) return;
+        if (IrisDh.inPortal() && IrisDh.allowed()) return;
+        ci.cancel();
+    }
+
+    @Inject(method = "renderFadeOpaque", at = @At("HEAD"), cancellable = true)
     private void bp$skipInPortals(CallbackInfo ci) {
         if (PortalClientApi.isRenderingPortal()) ci.cancel();
     }

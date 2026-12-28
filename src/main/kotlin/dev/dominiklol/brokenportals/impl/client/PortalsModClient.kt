@@ -1,6 +1,7 @@
 package dev.dominiklol.brokenportals.impl.client
 
 import dev.dominiklol.brokenportals.api.client.surface.PortalClientApi
+import dev.dominiklol.brokenportals.impl.client.compat.dh.IrisDh
 import dev.dominiklol.brokenportals.impl.client.compat.iris.IrisCustomLayerClip
 import dev.dominiklol.brokenportals.impl.client.crossdim.CrossDimClient
 import dev.dominiklol.brokenportals.impl.client.debug.GlErrorTrace
@@ -21,5 +22,7 @@ object PortalsModClient {
         }
 
         if (PlatformUtil.isModLoadedEarly("sable")) SubLevelClipVeil.init()
+
+        if (PlatformUtil.isModLoadedEarly("iris") && PlatformUtil.isModLoadedEarly("distanthorizons")) IrisDh.init()
     }
 }
