@@ -1,5 +1,7 @@
 package dev.dominiklol.brokenportals.impl.server
 
+import dev.dominiklol.brokenportals.impl.block.EyeCrossing
+import dev.dominiklol.brokenportals.impl.block.maskOpenAt
 import dev.dominiklol.brokenportals.impl.phys.PortalBody
 import dev.dominiklol.brokenportals.api.*
 import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
@@ -151,11 +153,12 @@ object PortalTeleport {
             if (move.player !== player || move.level !== player.level()) {
                 pendingMove = null
             } else {
-                (val portal, val from, val plane1 = plane) = move.crossings.first()
+                val hit = move.crossings.first()
+                val portal = hit.portal
                 val plane = portal.portalPlane
                 val viewEye = PortalCamera.crossingEye(camera, player, partial)
 
-                if (portal.isRemoved || plane1.signedDistance(from) * plane.signedDistance(viewEye) <= 0.0) {
+                if (portal.isRemoved || hit.plane.signedDistance(hit.from) * plane.signedDistance(viewEye) <= 0.0) {
                     finishClientMove(player, partial)
                 }
 
@@ -223,7 +226,11 @@ object PortalTeleport {
         val valid = crossings.mapNotNull { hit ->
             val portal = hit.portal
             if (portal.isRemoved) return@mapNotNull null
-            if (!portal.mounted) return@mapNotNull hit.takeUnless { changed }
+            if (!portal.mounted) {
+                if (changed || (portal.apertureMask != null &&
+                    !portal.maskOpenAt(hit.from.lerp(end, hit.fraction), hit.plane))) return@mapNotNull null
+                return@mapNotNull hit
+            }
             val start = PortalMotions.carryPoint(hit.from, hit.plane, portal.portalPlane)
             crossing(portal, start, end)
         }
@@ -241,6 +248,7 @@ object PortalTeleport {
         val start = portal.crossingStart(from, to, relative = false) ?: return null
         val plane = portal.portalPlane
         val fraction = plane.crossingFraction(start, to) ?: return null
+        if (portal.apertureMask != null && !portal.maskOpenAt(start.lerp(to, fraction), plane)) return null
         return Crossing(portal, start, fraction, plane)
     }
 
@@ -511,7 +519,7 @@ object PortalTeleport {
 
     private const val EXIT_CLEARANCE = 0.05
 
-    private fun crossingTravel(plane: PortalPlane, eye: Vec3, lastEye: Vec3, history: Collection<Vec3>): Vec3? {
+    private fun crossingTravel(plane: PortalPlane, eye: Vec3, lastEye: Vec3, history: Collection<Vec3>): EyeCrossing? {
         var after = eye
         var latest: Vec3? = null
         for (before in history.toList().asReversed()) {
@@ -523,7 +531,7 @@ object PortalTeleport {
                 val previous = latest
                 if (previous != null && previous.dot(plane.normal) * normal < 0.0) break
                 if (latest == null) latest = travel
-                if (plane.crosses(before, after)) return travel
+                EyeCrossing.find(plane, before, after)?.let { return it }
                 if ((plane.signedDistance(before) >= 0.0) != (plane.signedDistance(after) >= 0.0)) break
             }
 
@@ -534,13 +542,14 @@ object PortalTeleport {
         if (travel.lengthSqr() > MAX_FRAME_STEP_SQR) return null
         val normal = travel.dot(plane.normal)
         if (abs(normal) <= CROSSING_EPS) return null
-        if (latest == null && plane.crosses(lastEye, eye)) return travel
+        if (latest == null) EyeCrossing.find(plane, lastEye, eye)?.let { return it }
 
         val t = -plane.signedDistance(eye) / normal
         if (t < 0.0) return null
         val remaining = travel.scale(t)
         if (remaining.lengthSqr() > MAX_REQUEST_DISTANCE * MAX_REQUEST_DISTANCE) return null
-        return travel.takeIf { plane.containsLaterally(eye.add(remaining)) }
+        val point = eye.add(remaining)
+        return if (plane.containsLaterally(point)) EyeCrossing(plane, point, travel) else null
     }
 
     @JvmStatic
@@ -567,7 +576,7 @@ object PortalTeleport {
             prior?.takeIf { it.distanceToSqr(eye) <= MAX_FRAME_STEP_SQR }?.let { a.crossingStart(it, eye) }?.takeIf { plane.crosses(it, eye) }
         } else null
         val move = if (relative != null) PortalPassHistory.Move(level, level.gameTime, relative, eye)
-        else recorded?.takeIf { (val from, val to) -> plane.crosses(from, to) }
+            else recorded?.takeIf { plane.crosses(it.from, it.to) }
         val lastEye = Vec3(player.xo, player.yo, player.zo).add(PortalBody.eyeOffset(player))
 
         if (move == null || relative != null && recorded == null) {
@@ -575,16 +584,18 @@ object PortalTeleport {
             if (!plane.containsLaterally(eye, 1.0)) return reject(player, request, "outside the opening")
         }
 
-        val travel = move?.let { (val from, val to) -> to.subtract(from) }
+        val hit = move?.let { EyeCrossing.find(plane, it.from, it.to) }
             ?: PortalMotions.recentSweepTravel(a, level, eye, lastPortalTeleport[player.uuid])
             ?: crossingTravel(plane, eye, lastEye, PortalPassHistory.recentEyes(player))
-        if (travel == null) {
+        if (hit == null) {
             if (waitForSweep && a.dynamicGeometry) {
                 pendingSweeps[player] = PendingSweep(level, a, level.gameTime)
                 return
             }
             return reject(player, request, "no crossing direction")
         }
+        if (!a.maskOpenAt(hit.point, hit.plane)) return reject(player, request, "masked crossing")
+        val travel = hit.travel
         val entrySide = -sign(travel.dot(plane.normal))
 
         if (!a.acceptsFrom(plane.center.add(plane.normal.scale(entrySide)))) {

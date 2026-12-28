@@ -172,11 +172,14 @@ internal fun PortalRenderer.fillOpening(view: View, job: Job) {
         RenderSystem.setShader { GameRenderer.getPositionShader() }
         RenderSystem.setShaderColor(color[0], color[1], color[2], 1f)
 
-        val buf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLE_FAN, DefaultVertexFormat.POSITION)
-
-        for (v in poly) buf.addVertex(v.x, v.y, v.z - PORTAL_NDC_DEPTH_BIAS)
-
-        BufferUploader.drawWithShader(buf.buildOrThrow())
+        val mask = PortalMaskProjection.of(view, job)
+        if (mask != null) {
+            PortalSurfaceProgram.solid(poly, mask, color)
+        } else {
+            val buf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLE_FAN, DefaultVertexFormat.POSITION)
+            for (v in poly) buf.addVertex(v.x, v.y, v.z - PORTAL_NDC_DEPTH_BIAS)
+            BufferUploader.drawWithShader(buf.buildOrThrow())
+        }
 
         GL11.glDisable(GL32.GL_DEPTH_CLAMP)
 
@@ -253,7 +256,8 @@ internal fun PortalRenderer.drawRepeatedTerrain(ctx: Ctx, view: View, job: Job):
             if (!ok || !completed) return false
             view.target.bindWrite(true)
             applyScissor(view.scissor)
-            composite(wallDepthPoly(face.polygon, view, job), target.colorTextureId, view.projection, fog = fogOf(view))
+            composite(wallDepthPoly(face.polygon, view, job), target.colorTextureId, view.projection,
+                fog = fogOf(view), mask = PortalMaskProjection.of(view, job))
             passes++
             deepest = max(deepest, view.depth + layers.size)
             return true
@@ -303,14 +307,26 @@ private fun stencil(func: Int, ref: Int, write: Boolean, incr: Boolean = false) 
     GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, if (incr) GL11.GL_INCR else GL11.GL_KEEP)
 }
 
-private fun PortalRenderer.promote(opening: List<Vector3f>, from: Int, first: Boolean, fog: FloatArray) {
+private fun PortalRenderer.promote(
+    opening: List<Vector3f>, from: Int, first: Boolean, fog: FloatArray, mask: PortalMaskProjection?
+) {
     RenderSystem.disableCull()
     RenderSystem.disableBlend()
     RenderSystem.depthMask(false)
     RenderSystem.colorMask(false, false, false, false)
     RenderSystem.depthFunc(if (first) GL11.GL_ALWAYS else GL11.GL_LEQUAL)
     stencil(GL11.GL_EQUAL, from, write = true, incr = true)
-    repeatPolygon(opening, false, null, fog)
+    if (mask == null) {
+        repeatPolygon(opening, false, null, fog)
+    } else {
+        // Discard closed pixels before GL_INCR, so deeper copies cannot leak into them.
+        GL11.glEnable(GL32.GL_DEPTH_CLAMP)
+        try {
+            PortalSurfaceProgram.solid(opening, mask, fog)
+        } finally {
+            GL11.glDisable(GL32.GL_DEPTH_CLAMP)
+        }
+    }
 }
 
 private fun PortalRenderer.drawRepeatLayers(
@@ -348,6 +364,13 @@ private fun PortalRenderer.drawRepeatLayers(
         }
         val layerFog = layerFogs(ctx, view, job, plan)
 
+        // The parent camera projects the opening. The child camera renders its contents.
+        fun maskFor(index: Int): PortalMaskProjection? {
+            if (index == 0) return PortalMaskProjection.of(view, job)
+            val parent = layers[index - 1]
+            return PortalMaskProjection.of(job.a, parent.eye, parent.rotation, parent.projection)
+        }
+
         for (index in layers.indices) {
             val layer = layers[index]
             val depth = view.depth + index + 1
@@ -368,7 +391,7 @@ private fun PortalRenderer.drawRepeatLayers(
                 out
             } else null
             applyScissor(layer.rect)
-            promote(layer.opening, index, index == 0, fog.color)
+            promote(layer.opening, index, index == 0, fog.color, maskFor(index))
 
             stencil(GL11.GL_EQUAL, index + 1, write = false)
             RenderSystem.depthFunc(GL11.GL_ALWAYS)
@@ -411,7 +434,7 @@ private fun PortalRenderer.drawRepeatLayers(
         val tail = plan.tail?.takeIf { repeatedFogTail }
         if (tail != null) {
             applyScissor(layers.last().rect)
-            promote(tail, layers.size, false, fog.color)
+            promote(tail, layers.size, false, fog.color, maskFor(layers.size))
             stencil(GL11.GL_EQUAL, layers.size + 1, write = false)
             RenderSystem.depthFunc(GL11.GL_ALWAYS)
             RenderSystem.depthMask(true)

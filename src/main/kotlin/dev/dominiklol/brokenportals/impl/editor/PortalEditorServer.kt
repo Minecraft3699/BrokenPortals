@@ -86,7 +86,7 @@ object PortalEditorServer {
         return found
     }
 
-    private fun editable(player: ServerPlayer, pos: BlockPos): PortalControllerBlockEntity? {
+    internal fun editable(player: ServerPlayer, pos: BlockPos): PortalControllerBlockEntity? {
         if (!player.isCreative) return null
         val level = player.serverLevel()
         if (!level.isLoaded(pos) || !player.mayInteract(level, pos)) return null

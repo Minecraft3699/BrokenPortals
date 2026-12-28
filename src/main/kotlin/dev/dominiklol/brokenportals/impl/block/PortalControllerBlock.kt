@@ -114,7 +114,7 @@ class PortalControllerBlock(properties: Properties) : Block(properties), EntityB
         hand: InteractionHand,
         hitResult: BlockHitResult
     ): ItemInteractionResult {
-        if (stack.`is`(BPItems.LINKER)) return ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION
+        if (stack.`is`(BPItems.LINKER) || stack.`is`(BPItems.MASK_TOOL)) return ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION
         val roll = stack.`is`(Items.COMPASS)
         val turn = stack.`is`(Items.CLOCK)
         val offset = stack.`is`(Items.STICK)
@@ -197,7 +197,7 @@ class PortalControllerBlock(properties: Properties) : Block(properties), EntityB
         if (level.isClientSide || PlatformUtil.isProduction()) return InteractionResult.PASS
 
         if (player.pose == Pose.CROUCHING) {
-            if (player.handSlots.none { it.`is`(BPItems.LINKER) }) {
+            if (player.handSlots.none { it.`is`(BPItems.LINKER) || it.`is`(BPItems.MASK_TOOL) }) {
                 val be = level.getBlockEntity(pos) as? PortalControllerBlockEntity ?: return InteractionResult.PASS
                 be.noRender = !be.noRender
                 player.sendSystemMessage("Set noRender to: ${be.noRender}".c)
@@ -252,7 +252,8 @@ class PortalControllerBlock(properties: Properties) : Block(properties), EntityB
     private fun linkerOnlyShape(context: CollisionContext): VoxelShape {
         if (context is EntityCollisionContext) {
             val player = context.entity as? Player
-            if (player != null && (player.mainHandItem.`is`(BPItems.LINKER) || player.offhandItem.`is`(BPItems.LINKER))) {
+            if (player != null && (player.mainHandItem.`is`(BPItems.LINKER) || player.offhandItem.`is`(BPItems.LINKER) ||
+                player.mainHandItem.`is`(BPItems.MASK_TOOL))) {
                 return Shapes.block()
             }
         }

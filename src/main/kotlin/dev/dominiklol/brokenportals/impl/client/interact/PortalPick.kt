@@ -1,6 +1,7 @@
 package dev.dominiklol.brokenportals.impl.client.interact
 
 import dev.dominiklol.brokenportals.api.PortalTransform
+import dev.dominiklol.brokenportals.impl.registry.BPItems
 import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
 import dev.dominiklol.brokenportals.impl.client.compat.sable.StraddlePick
@@ -45,7 +46,7 @@ object PortalPick {
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
         val level = mc.level ?: return
-        if (player.isSpectator || ClientDimensions.isSwapped) return
+        if (player.isSpectator || ClientDimensions.isSwapped || player.mainHandItem.`is`(BPItems.MASK_TOOL)) return
 
         val blockReach = player.blockInteractionRange()
         val entityReach = player.entityInteractionRange()

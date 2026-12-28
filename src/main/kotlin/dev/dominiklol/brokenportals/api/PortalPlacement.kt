@@ -2,9 +2,10 @@ package dev.dominiklol.brokenportals.api
 
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
+import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerLevel
 
-data class PortalPlacement(
+data class PortalPlacement @JvmOverloads constructor(
     val level: ServerLevel,
     val pos: BlockPos,
     val front: Direction,
@@ -14,7 +15,12 @@ data class PortalPlacement(
     val side: PortalSide = PortalSide.BOTH,
     val roll: Float = 0f,
     val replace: Boolean = false,
+    /** Package the PNG on client and server, e.g. example:textures/portal/arch.png. White admits player crossings. */
+    val mask: ResourceLocation? = null,
 ) {
+    internal val validMask: Boolean
+        get() = mask == null || (mask.path.endsWith(".png") && shape?.infinite != true)
+
     val orientation: PortalOrientation get() = PortalOrientation(front, top, mirrored)
 
     companion object {
@@ -28,9 +34,10 @@ data class PortalPlacement(
             mirrored: Boolean = false,
             side: PortalSide = PortalSide.BOTH,
             roll: Float = 0f,
+            mask: ResourceLocation? = null,
         ): PortalPlacement {
             require(facing.axis.isHorizontal) { "Vertical portal must face a horizontal direction, got $facing" }
-            return PortalPlacement(level, pos, facing, Direction.UP, mirrored, shape, side, roll)
+            return PortalPlacement(level, pos, facing, Direction.UP, mirrored, shape, side, roll, mask = mask)
         }
 
         @JvmStatic
@@ -44,10 +51,11 @@ data class PortalPlacement(
             mirrored: Boolean = false,
             side: PortalSide = PortalSide.BOTH,
             roll: Float = 0f,
+            mask: ResourceLocation? = null,
         ): PortalPlacement {
             require(facing.axis == Direction.Axis.Y) { "Horizontal portal must face UP or DOWN, got $facing" }
             require(top.axis.isHorizontal) { "Horizontal portal's top must be horizontal, got $top" }
-            return PortalPlacement(level, pos, facing, top, mirrored, shape, side, roll)
+            return PortalPlacement(level, pos, facing, top, mirrored, shape, side, roll, mask = mask)
         }
 
         @JvmStatic

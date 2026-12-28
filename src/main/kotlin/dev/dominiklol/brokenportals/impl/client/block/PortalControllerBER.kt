@@ -177,7 +177,7 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
         val player = MC.player ?: return
         val held = player.mainHandItem
         val targetingAction = held.`is`(BPItems.ACTION_BUILDER) && ActionBuilderState.mode(held) == ActionBuilderMode.TARGET
-        if (!targetingAction && !held.`is`(BPItems.LINKER) && !player.offhandItem.`is`(BPItems.LINKER)) return
+        if (!targetingAction && !held.`is`(BPItems.MASK_TOOL) && !held.`is`(BPItems.LINKER) && !player.offhandItem.`is`(BPItems.LINKER)) return
         val level = be.level ?: return
 
         val origin = Vec3.atLowerCornerOf(be.blockPos)
@@ -212,7 +212,6 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
         val plane = be.portalPlane
         // The block entity pose stack already includes the ship transform.
         fun relative(world: Vec3) = be.localVector(world.subtract(be.controllerCenter)).add(center)
-
         fun orientedBox(box: AABB, color: Color) {
             val vertices = Array(8) { i ->
                 val x = if ((i and 1) == 0) box.minX else box.maxX
@@ -220,7 +219,6 @@ class PortalControllerBER : BlockEntityRenderer<PortalControllerBlockEntity> {
                 val z = if ((i and 4) == 0) box.minZ else box.maxZ
                 relative(plane.toWorld(Vec3(x, y, z)))
             }
-
             for (i in vertices.indices) {
                 for (bit in intArrayOf(1, 2, 4)) {
                     if ((i and bit) == 0) line(lines(), pose, vertices[i], vertices[i or bit], color)

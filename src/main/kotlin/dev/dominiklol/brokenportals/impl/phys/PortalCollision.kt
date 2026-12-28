@@ -1,5 +1,6 @@
 package dev.dominiklol.brokenportals.impl.phys
 
+import dev.dominiklol.brokenportals.impl.block.maskOpenAt
 import com.google.common.collect.Iterables
 import dev.dominiklol.brokenportals.api.PortalPlane
 import dev.dominiklol.brokenportals.api.PortalSide
@@ -423,11 +424,12 @@ object PortalCollision {
             if (!opening.region.intersects(query) && !opening.region.intersects(own)) continue
 
             if (!opening.surface.oriented && (query.max(opening.axis) < opening.plane - MAX_EXTRA_DEPTH ||
-                query.min(opening.axis) > opening.plane + MAX_EXTRA_DEPTH)) continue
+                    query.min(opening.axis) > opening.plane + MAX_EXTRA_DEPTH)) continue
 
             val source = opening.portal
 
             if (source.isRemoved || source.exitOnly) continue
+            if (source.apertureMask != null && !source.maskOpenAt(player.eyePosition, opening.surface)) continue
 
             val entry = opening.entrySide(player)
             if (entry == 0) continue
@@ -818,6 +820,7 @@ object PortalCollision {
         for (o in openings) {
             if (o.side == PortalSide.BOTH) continue
             if (!o.surface.containsLaterally(eye, CENTER_TOLERANCE) || !o.routedFor(entity)) continue
+            if (!o.portal.maskOpenAt(eye, o.surface)) continue
             val d = o.openSide(o.surface.toLocal(eye).get(o.axis))
 
             val depth = o.customCut?.let {

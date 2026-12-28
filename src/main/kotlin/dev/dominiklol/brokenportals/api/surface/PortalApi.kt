@@ -4,11 +4,13 @@ import dev.dominiklol.brokenportals.api.*
 import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
 import dev.dominiklol.brokenportals.impl.ForceRuntimeInit
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlock
+import dev.dominiklol.brokenportals.impl.block.PortalMask
+import net.minecraft.resources.ResourceLocation
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
-import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import dev.dominiklol.brokenportals.impl.client.handling.PortalRouteClient
 import dev.dominiklol.brokenportals.impl.compat.simulated.PortalSubLevelGuard
 import dev.dominiklol.brokenportals.impl.far.FarChunkSender
+import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import dev.dominiklol.brokenportals.impl.network.PortalPlayerSnapPacket
 import dev.dominiklol.brokenportals.impl.phys.PortalFling
 import dev.dominiklol.brokenportals.impl.registry.BPBlocks
@@ -76,6 +78,15 @@ object PortalApi {
         val before = portal.portalName
         portal.portalName = name
         if (before != portal.portalName) portal.markChanged()
+        return PortalResult.Ok(Unit)
+    }
+
+    @JvmStatic
+    fun setMask(portal: PortalControllerBlockEntity, mask: ResourceLocation?): PortalResult<Unit> {
+        if (!editable(portal)) return err(PortalFailure.NOT_LOADED)
+        if (mask != null && (portal.isInfinite || !mask.path.endsWith(".png"))) return err(PortalFailure.INCOMPATIBLE)
+        portal.apertureMask = mask?.let(PortalMask::Image)
+        portal.markChanged()
         return PortalResult.Ok(Unit)
     }
 
@@ -449,6 +460,7 @@ object PortalApi {
         val level = placement.level
         val pos = placement.pos
         requireServerThread(level)
+        if (!placement.validMask) return err(PortalFailure.INCOMPATIBLE)
         if (!placement.orientation.isValid) return err(PortalFailure.INVALID_ORIENTATION)
         if (!level.isInWorldBounds(pos) || PortalSubLevelGuard.inSubLevel(level, pos)) return err(PortalFailure.PLACE_FAILED)
 
@@ -469,6 +481,7 @@ object PortalApi {
         }
 
         val be = level.getBlockEntity(pos) as? PortalControllerBlockEntity ?: return err(PortalFailure.PLACE_FAILED)
+        be.apertureMask = placement.mask?.let(PortalMask::Image)
         be.shape = placement.shape
         be.side = placement.side
         be.roll = placement.roll
@@ -485,6 +498,7 @@ object PortalApi {
     ): PortalResult<Pair<PortalControllerBlockEntity, PortalControllerBlockEntity>> {
         if (a.level === b.level && a.pos == b.pos) return err(PortalFailure.SAME_PORTAL)
         if (!a.orientation.isValid || !b.orientation.isValid) return err(PortalFailure.INVALID_ORIENTATION)
+        if (!a.validMask || !b.validMask) return err(PortalFailure.INCOMPATIBLE)
         if (a.mirrored != b.mirrored) return err(PortalFailure.MIRROR_MISMATCH)
         if (a.shape != null && b.shape != null && !a.shape.sameSizeAs(b.shape)) return err(PortalFailure.SIZE_MISMATCH)
 

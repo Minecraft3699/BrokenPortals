@@ -431,7 +431,7 @@ object PortalRenderer {
                     val chosen = jobs.filterIndexed { i, job ->
                         job.priority || i < min(maxTopPasses, IrisCompat.maxFramesPerView)
                     }
-                    val drawn = drawIrisPlaceholders(view, camera.position, null, chosen.map { it.planeA })
+                    val drawn = drawIrisPlaceholders(view, camera.position, null, chosen.filter { it.a?.apertureMask == null }.map { it.planeA })
                     placeholderJobs = identitySet<Job>().also { set ->
                         for (job in chosen) if (drawn.any { it === job.planeA }) set += job
                     }
@@ -678,7 +678,7 @@ object PortalRenderer {
         val frustum = Frustum(view, projection).also { it.prepare(cam.x, cam.y, cam.z) }
 
         val candidates = planes ?: pairs(level).mapNotNull { p ->
-            if (p.a.isRemoved || !p.a.shouldRender || samePortal(p.a, skip)) return@mapNotNull null
+            if (p.a.apertureMask != null || p.a.isRemoved || !p.a.shouldRender || samePortal(p.a, skip)) return@mapNotNull null
             val box = p.cullBox
             if (box.distanceToSqr(cam) > maxSq || !frustum.isVisible(box) || !p.accepts(cam)) null
             else jobCollector.localPlane(p.planeA, cam)
@@ -1007,7 +1007,7 @@ object PortalRenderer {
             if (view.depth == 0) topPasses++ else nestedLeft--
             view.target.bindWrite(true)
             applyScissor(view.scissor)
-            composite(wallDepthPoly(face.polygon, view, job), null, view.projection)
+            composite(wallDepthPoly(face.polygon, view, job), null, view.projection, mask = PortalMaskProjection.of(view, job))
             return true
         }
 
@@ -1120,7 +1120,7 @@ object PortalRenderer {
                 lastTerrainFog = null
                 val savedCull = irisCullProjection
                 val savedPlanes = irisPlaceholderPlanes
-                irisPlaceholderPlanes = childJobs?.filter { childRendered?.contains(it) == true }?.map { it.planeA }
+                irisPlaceholderPlanes = childJobs?.filter { it.a?.apertureMask == null && childRendered?.contains(it) == true }?.map { it.planeA }
                     ?: emptyList()
                 irisCullProjection = if (twistBounds != null) twistCullProjection(renderBase) else if (!IrisCompat.cullToPortalRect) null else cropProjection(
                     renderBase,
@@ -1186,7 +1186,7 @@ object PortalRenderer {
         PortalGpuProfiler.measure(PortalGpuProfiler.Stage.COMPOSITE) {
             val uvOffsetX = if (job.mirror && irisMode) childScale - uvOffset else uvOffset
             composite(wallDepthPoly(poly, view, job), tex, view.projection, uvScale, uvOffset, fog,
-                flipX = job.mirror, uvOffsetX = uvOffsetX)
+                flipX = job.mirror, uvOffsetX = uvOffsetX, mask = PortalMaskProjection.of(view, job))
         }
         ctx.mc.profiler.pop()
         return true
@@ -1310,10 +1310,14 @@ object PortalRenderer {
                 RenderSystem.setShader { GameRenderer.getPositionShader() }
                 RenderSystem.setShaderColor(color[0], color[1], color[2], 1f)
 
-                val buf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLE_FAN, DefaultVertexFormat.POSITION)
-                for (v in filled) buf.addVertex(v.x, v.y, v.z - PORTAL_NDC_DEPTH_BIAS)
-
-                BufferUploader.drawWithShader(buf.buildOrThrow())
+                val mask = PortalMaskProjection.of(p.a, vPos, vView, projection)
+                if (mask != null) {
+                    PortalSurfaceProgram.solid(filled, mask, color)
+                } else {
+                    val buf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLE_FAN, DefaultVertexFormat.POSITION)
+                    for (v in filled) buf.addVertex(v.x, v.y, v.z - PORTAL_NDC_DEPTH_BIAS)
+                    BufferUploader.drawWithShader(buf.buildOrThrow())
+                }
                 GL11.glDisable(GL32.GL_DEPTH_CLAMP)
 
                 RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
@@ -1337,6 +1341,7 @@ object PortalRenderer {
         if (!ImmPtlCompat.isRenderingPortal() && !ClientDimensions.isSwapped) {
             val world = Minecraft.getInstance().level
             if (world == null) {
+                PortalMaskTextures.clear()
                 PortalStencilTarget.releaseRepeatTarget()
                 PortalStencilTarget.repeatTargetUnsupported = false
                 PortalGpuProfiler.clear()
@@ -2344,7 +2349,7 @@ object PortalRenderer {
     internal fun composite(
         poly: List<Vector3f>, textureId: Int?, restoreProjection: Matrix4f, uvScale: Float = 0.5f,
         uvOffset: Float = 0.5f, fog: SurfaceFog? = null, writeDepth: Boolean = true, flipX: Boolean = false,
-        uvOffsetX: Float = uvOffset, uvHorizontalScale: Float = uvScale,
+        uvOffsetX: Float = uvOffset, uvHorizontalScale: Float = uvScale, mask: PortalMaskProjection? = null,
     ) {
         val uvScaleX = if (flipX) -uvHorizontalScale else uvHorizontalScale
         withIdentityModelView {
@@ -2359,7 +2364,10 @@ object PortalRenderer {
 
             GL11.glEnable(GL32.GL_DEPTH_CLAMP)
 
-            if (textureId != null && fog != null && PortalSurfaceProgram.draw(poly, textureId, uvScaleX, uvScale, uvOffsetX, uvOffset, fog)) {
+            if (mask != null) {
+                if (textureId == null) PortalSurfaceProgram.solid(poly, mask, floatArrayOf(1f, 0f, 1f))
+                else PortalSurfaceProgram.draw(poly, textureId, uvScaleX, uvScale, uvOffsetX, uvOffset, fog, mask = mask)
+            } else if (textureId != null && fog != null && PortalSurfaceProgram.draw(poly, textureId, uvScaleX, uvScale, uvOffsetX, uvOffset, fog)) {
                 // drawn with fog
             } else if (textureId != null) {
                 val previousTexture = RenderSystem.getShaderTexture(0)

@@ -1,11 +1,12 @@
 package dev.dominiklol.brokenportals.impl.action
 
+import dev.dominiklol.brokenportals.impl.block.EyeCrossing
 import dev.dominiklol.brokenportals.api.PortalPlane
 import dev.dominiklol.brokenportals.api.PortalRotation
 import dev.dominiklol.brokenportals.api.client.ClientPortalRegistry
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
-import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import dev.dominiklol.brokenportals.impl.editor.PortalEditorServer
+import dev.dominiklol.brokenportals.impl.handling.PortalCrossings
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
@@ -376,7 +377,7 @@ object PortalMotions {
         }
     }
 
-    internal fun recentSweepTravel(be: PortalControllerBlockEntity, level: ServerLevel, eye: Vec3, lastTeleport: Long?): Vec3? {
+    internal fun recentSweepTravel(be: PortalControllerBlockEntity, level: ServerLevel, eye: Vec3, lastTeleport: Long?): EyeCrossing? {
         val sweeps = serverSweeps[be]?.descendingIterator() ?: return null
         val current = be.portalPlane
         while (sweeps.hasNext()) {
@@ -387,10 +388,8 @@ object PortalMotions {
             if (discontinuity != be.motionDiscontinuity || plane.axis != current.axis) break
 
             val prior = carryPoint(eye, before, plane)
-            val travel = eye.subtract(prior)
-
-            if (plane.crosses(prior, eye) &&
-                (current.signedDistance(eye) >= 0.0) == (travel.dot(current.normal) > 0.0)) return travel
+            val hit = EyeCrossing.find(plane, prior, eye) ?: continue
+            if ((current.signedDistance(eye) >= 0.0) == (hit.travel.dot(current.normal) > 0.0)) return hit
         }
         return null
     }

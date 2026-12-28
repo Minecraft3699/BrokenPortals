@@ -15,7 +15,7 @@ neoForge.runs.configureEach {
 }
 
 // Portals Compat finalized for Sable 2.0.7
-val testingSableCompat = true
+val testingSableCompat = false
 
 // Portals Compat finalized for DH 3.3.3
 val testingDHCompat = false
@@ -60,11 +60,11 @@ dependencies {
 //    runtimeOnly("dev.emi:emi-neoforge:${"emi_version"()}")
 
     if (testingDHCompat) {
-        runtimeOnly("maven.modrinth:DistantHorizons:3.3.3-1.21.1")
+        runtimeOnly("maven.modrinth:DistantHorizons:3.5.0-1.21.1")
     }
 
-    compileOnly("maven.modrinth:DistantHorizons:3.3.3-1.21.1")
-    compileOnly("maven.modrinth:DistantHorizonsAPI:7.2.0")
+    compileOnly("maven.modrinth:DistantHorizons:3.5.0-1.21.1")
+    compileOnly("maven.modrinth:DistantHorizonsAPI:7.4.0")
 
     // REI's API is largely loader-specific :(
     compileOnly("me.shedaniel:RoughlyEnoughItems-api-neoforge:${"rei_version"()}")

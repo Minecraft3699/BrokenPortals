@@ -23,6 +23,9 @@ import net.thebrokenscript.brokencore.api.network.PacketInitializer
 @ForceRuntimeInit
 object BPPackets : PacketInitializer() {
     @JvmField
+    val PORTAL_MASK_PACKET = register(PortalMaskPacket())
+
+    @JvmField
     val PORTAL_TELEPORT_PACKET = register(PortalTeleportPacket())
 
     @JvmField

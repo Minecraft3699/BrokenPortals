@@ -55,6 +55,8 @@ import kotlin.math.min
 class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state: BlockState) :
     BlockEntity(type, pos, state) {
 
+    internal var apertureMask: PortalMask? = null
+
     var portalName: String = ""
         internal set(value) {
             field = value.trim().take(MAX_NAME_LENGTH).trimEnd()
@@ -135,7 +137,9 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
     var roll: Float
         get() = obbRotation.roll
-        set(value) { obbRotation = obbRotation.copy(roll = value) }
+        set(value) {
+            obbRotation = obbRotation.copy(roll = value)
+        }
 
     var passThrough: Boolean = false
 
@@ -228,8 +232,10 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
     internal val effectiveSize: Vec3?
         get() = shape?.takeUnless { it.infinite }?.let { (val width, val height) ->
-            Vec3((width + sizeOffset.x).coerceAtLeast(0.0),
-                (height + sizeOffset.y).coerceAtLeast(0.0), 0.0)
+            Vec3(
+                (width + sizeOffset.x).coerceAtLeast(0.0),
+                (height + sizeOffset.y).coerceAtLeast(0.0), 0.0
+            )
         }
 
     internal val hasOpenAperture: Boolean
@@ -318,6 +324,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
     private var mount: SablePortalMount? = null
     internal val controllerCenter get() = mount?.pose?.center ?: blockPos.center
     internal val mounted get() = mount != null
+
     // Sable solves player contacts at the logical pose, even between render frames.
     internal val collisionPlane: PortalPlane
         get() {
@@ -342,7 +349,8 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         val next = SablePortalMount.sample(level, blockPos)
         val changedHost = mounted != (next != null)
         if (!level.isClientSide) {
-            previousMountedPlane = if (mounted && !changedHost && mountTick == level.gameTime - 1L) portalPlane else null
+            previousMountedPlane =
+                if (mounted && !changedHost && mountTick == level.gameTime - 1L) portalPlane else null
             mountTick = level.gameTime
         }
         if (mount == next) return
@@ -462,6 +470,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         transformCache = TransformCache(other, g, og, result)
         return result
     }
+
     fun reorient(newState: BlockState) {
         val level = level ?: return
         val worldLink = linkedOffset
@@ -534,7 +543,14 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         (val pos, val yaw, val pitch, val motion) = if (entity is Projectile) {
             mapped.copy(pos = transform.point(entity.position()), motion = mapped.motion)
         } else {
-            val spot = PortalTeleport.findExitPlacement(dest, entity, mapped.pos, exit, side, allowOutsideAperture = hasIndependentSize(linked))
+            val spot = PortalTeleport.findExitPlacement(
+                dest,
+                entity,
+                mapped.pos,
+                exit,
+                side,
+                allowOutsideAperture = hasIndependentSize(linked)
+            )
                 ?: run {
                     if (!mounted) return false
                     val entry = if (portalPlane.signedDistance(from) >= 0.0) 1 else -1
@@ -570,10 +586,12 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
             val exitStart = transform.point(from.lerp(now, crossing)).subtract(offset)
             PacketSender.sendToPlayersTrackingEntity(
                 entity,
-                BPPackets.PORTAL_SNAP_PACKET.of(PortalSnap(
-                    entity.id, entity.x, entity.y, entity.z, entity.yRot, entity.xRot, blockPos.asLong(),
-                    exitStart, from.distanceTo(now),
-                ))
+                BPPackets.PORTAL_SNAP_PACKET.of(
+                    PortalSnap(
+                        entity.id, entity.x, entity.y, entity.z, entity.yRot, entity.xRot, blockPos.asLong(),
+                        exitStart, from.distanceTo(now),
+                    )
+                )
             )
             PortalMobAi.crossed(entity, this, linked)
             PortalApi.fireTeleported(entity, this, linked)
@@ -647,8 +665,12 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         seen.add(origin)
         queue.add(origin)
 
-        var minX = origin.x; var minY = origin.y; var minZ = origin.z
-        var maxX = origin.x; var maxY = origin.y; var maxZ = origin.z
+        var minX = origin.x
+        var minY = origin.y
+        var minZ = origin.z
+        var maxX = origin.x
+        var maxY = origin.y
+        var maxZ = origin.z
 
         while (queue.isNotEmpty() && seen.size < MAX_BLOCKS) {
             val p = queue.removeFirst()
@@ -684,6 +706,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
     override fun saveAdditional(tag: CompoundTag, registries: HolderLookup.Provider) {
         super.saveAdditional(tag, registries)
         migration.save(this, tag)
+        PortalMask.save(tag, apertureMask)
         if (portalName.isNotEmpty()) tag.putString("portalName", portalName)
 
         linked?.let {
@@ -743,7 +766,10 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
                 tag.putDouble("baseWidth", it.x)
                 tag.putDouble("baseHeight", it.y)
             }
-            tag.putDouble("baseR", baseShift.x); tag.putDouble("baseU", baseShift.y); tag.putDouble("baseF", baseShift.z)
+            tag.putDouble("baseR", baseShift.x); tag.putDouble("baseU", baseShift.y); tag.putDouble(
+                "baseF",
+                baseShift.z
+            )
             tag.put("layers", ListTag().apply { layers.forEach { add(it.save()) } })
         }
         if (contributions.isNotEmpty()) {
@@ -764,6 +790,7 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
     override fun loadAdditional(tag: CompoundTag, registries: HolderLookup.Provider) {
         super.loadAdditional(tag, registries)
+        apertureMask = PortalMask.load(tag)
         portalName = tag.getString("portalName")
 
         linkMode = PortalLinkMode.entries.firstOrNull { it.name == tag.getString("linkMode") } ?: PortalLinkMode.PAIR
@@ -784,7 +811,8 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
 
         planeOffset = if (tag.contains("planeOffset")) tag.getDouble("planeOffset") else 0.0
 
-        shape = if (tag.contains("shape", Tag.TAG_COMPOUND.toInt())) PortalShape.load(tag.getCompound("shape")) else null
+        shape =
+            if (tag.contains("shape", Tag.TAG_COMPOUND.toInt())) PortalShape.load(tag.getCompound("shape")) else null
 
         var boundsChanged = false
         if (tag.contains("posA", Tag.TAG_LONG.toInt()) && tag.contains("posB", Tag.TAG_LONG.toInt())) {
@@ -821,7 +849,12 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
         baseRoll = if (tag.contains("baseRoll")) tag.getDouble("baseRoll") else roll.toDouble()
         baseTilt = if (tag.contains("basePitch")) Vec3(tag.getDouble("basePitch"), tag.getDouble("baseYaw"), 0.0)
         else Vec3(obbRotation.pitch.toDouble(), obbRotation.yaw.toDouble(), 0.0)
-        baseShift = if (tag.contains("baseR")) Vec3(tag.getDouble("baseR"), tag.getDouble("baseU"), tag.getDouble("baseF")) else shift
+
+        baseShift = if (tag.contains("baseR")) Vec3(
+            tag.getDouble("baseR"),
+            tag.getDouble("baseU"),
+            tag.getDouble("baseF")
+        ) else shift
 
         sizeOffset = Vec3(tag.getDouble("sizeWidth"), tag.getDouble("sizeHeight"), 0.0)
         baseSize = if (layers.any { it.resizes } && tag.contains("baseWidth"))
@@ -835,8 +868,10 @@ class PortalControllerBlockEntity(type: BlockEntityType<*>, pos: BlockPos, state
                 val c = t as CompoundTag
                 contributions[c.getLong("owner")] = PortalMotions.Contribution(
                     c.getDouble("roll"), Vec3(c.getDouble("r"), c.getDouble("u"), c.getDouble("f")),
-                    if (c.contains("pausedLoopTick")) PortalMotions.PausedLoop(c.getInt("pausedLoopTick"),
-                        if (c.contains("pausedLoopKey")) c.getInt("pausedLoopKey") else null) else null,
+                    if (c.contains("pausedLoopTick")) PortalMotions.PausedLoop(
+                        c.getInt("pausedLoopTick"),
+                        if (c.contains("pausedLoopKey")) c.getInt("pausedLoopKey") else null
+                    ) else null,
                     Vec3(c.getDouble("width"), c.getDouble("height"), 0.0),
                     Vec3(c.getDouble("pitch"), c.getDouble("yaw"), 0.0),
                 )

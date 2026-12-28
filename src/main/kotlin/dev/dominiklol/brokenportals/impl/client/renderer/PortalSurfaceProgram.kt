@@ -4,6 +4,8 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.BufferUploader
 import com.mojang.logging.LogUtils
 import net.minecraft.client.renderer.GameRenderer
+import dev.dominiklol.brokenportals.impl.block.PortalMask
+import net.minecraft.client.Minecraft
 import org.joml.Vector3f
 import org.lwjgl.opengl.*
 import org.lwjgl.system.MemoryUtil
@@ -14,8 +16,10 @@ internal object PortalSurfaceProgram {
     #version 150
     
     in vec3 aPos;
+    out vec2 screenPos;
     
     void main() {
+        screenPos = aPos.xy;
         gl_Position = vec4(aPos, 1.0);
     }
 """
@@ -23,6 +27,13 @@ internal object PortalSurfaceProgram {
     private const val FRAGMENT = """
     #version 150
     
+    in vec2 screenPos;
+    uniform int MaskKind;
+    uniform mat3 ScreenToMask;
+    uniform int MaskSize;
+    uniform sampler2D MaskImage;
+    uniform bool Flat;
+    uniform bool UseFog;
     uniform sampler2D Tex;
     uniform sampler2D LayerDepth;
     uniform bool CopyLayer;
@@ -64,6 +75,42 @@ internal object PortalSurfaceProgram {
     }
     
     void main() {
+        if (MaskKind != 0) {
+            vec3 q = ScreenToMask * vec3(screenPos, 1.0);
+            
+            if (!(q.z > 0.0)) discard;
+            
+            vec2 uv = clamp(q.xy / q.z, 0.0, 1.0);
+            
+            if (MaskKind == 1) {
+                ivec2 pixel = min(ivec2(uv * float(MaskSize)), ivec2(MaskSize - 1));
+                int index = pixel.y * MaskSize + pixel.x;
+                
+                int address = index >> 3;
+                int stride = textureSize(MaskImage, 0).x;
+                
+                ivec2 coord = ivec2(address % stride, address / stride);
+                int bits = int(texelFetch(MaskImage, coord, 0).r * 255.0 + 0.5);
+                
+                if ((bits & (1 << (index & 7))) == 0) discard;
+            } else {
+                ivec2 size = textureSize(MaskImage, 0);
+                ivec2 pixel = min(ivec2(uv * vec2(size)), size - 1);
+                
+                vec4 value = texelFetch(MaskImage, pixel, 0);
+                
+                if (value.a < 0.5 || dot(value.rgb, vec3(0.299, 0.587, 0.114)) < 0.5) discard;
+            }
+        }
+        
+        if (Flat || !UseFog) {
+            fragColor = Flat ? FogColor : texture(Tex, screenPos * UvScale + UvOffset);
+            
+            gl_FragDepth = max(0.0, gl_FragCoord.z - ${PortalRenderer.PORTAL_DEPTH_BIAS});
+            
+            return;
+        }
+        
         vec2 ndc = gl_FragCoord.xy / TargetSize * 2.0 - 1.0;
         vec3 color = texture(Tex, ndc * UvScale + UvOffset).rgb;
 
@@ -114,6 +161,12 @@ internal object PortalSurfaceProgram {
     private var vao = 0
     private var vbo = 0
     private var failed = false
+    private var uMaskKind = -1
+    private var uMaskSize = -1
+    private var uMaskImage = -1
+    private var uScreenToMask = -1
+    private var uFlat = -1
+    private var uUseFog = -1
     private var uDepth = -1
     private var uCopy = -1
     private var uTex = -1
@@ -177,6 +230,12 @@ internal object PortalSurfaceProgram {
         }
 
         program = p
+        uMaskKind = GL20.glGetUniformLocation(p, "MaskKind")
+        uMaskSize = GL20.glGetUniformLocation(p, "MaskSize")
+        uMaskImage = GL20.glGetUniformLocation(p, "MaskImage")
+        uScreenToMask = GL20.glGetUniformLocation(p, "ScreenToMask")
+        uFlat = GL20.glGetUniformLocation(p, "Flat")
+        uUseFog = GL20.glGetUniformLocation(p, "UseFog")
         uDepth = GL20.glGetUniformLocation(p, "LayerDepth")
         uCopy = GL20.glGetUniformLocation(p, "CopyLayer")
         uTex = GL20.glGetUniformLocation(p, "Tex")
@@ -208,26 +267,53 @@ internal object PortalSurfaceProgram {
         return true
     }
 
+    fun solid(poly: List<Vector3f>, mask: PortalMaskProjection, color: FloatArray) =
+        draw(poly, 0, 0f, 0f, 0f, 0f, null, mask = mask, flat = color)
+
     fun draw(
         poly: List<Vector3f>, texture: Int, uvScaleX: Float, uvScale: Float,
-        uvOffsetX: Float, uvOffset: Float, surface: PortalRenderer.SurfaceFog, layerDepth: Int = 0
+        uvOffsetX: Float, uvOffset: Float, surface: PortalRenderer.SurfaceFog?, layerDepth: Int = 0,
+        mask: PortalMaskProjection? = null, flat: FloatArray? = null,
     ): Boolean {
         if (poly.size < 3 || !ensure()) return false
-        val fog = surface.fog
-        val fading = surface.fadeEnd > 0f
+        val fading = surface != null && surface.fadeEnd > 0f
+        val image = mask?.source
+        var previousImage = 0
 
         val data = MemoryUtil.memAllocFloat(poly.size * 3)
         val matrix = MemoryUtil.memAllocFloat(16)
         try {
             for (v in poly) data.put(v.x).put(v.y).put(v.z)
             data.flip()
-            surface.invPV.get(matrix)
+            if (image != null) {
+                RenderSystem.activeTexture(GL13.GL_TEXTURE2)
+                previousImage = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D)
+                val imageTexture = when (image) {
+                    is PortalMask.Image -> Minecraft.getInstance().textureManager.getTexture(image.id).id
+                    is PortalMask.Custom -> PortalMaskTextures.texture(image)
+                }
+                RenderSystem.activeTexture(GL13.GL_TEXTURE2)
+                RenderSystem.bindTexture(imageTexture)
+                RenderSystem.activeTexture(GL13.GL_TEXTURE0)
+            }
 
             GL30.glBindVertexArray(vao)
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo)
             GL15.glBufferData(GL15.GL_ARRAY_BUFFER, data, GL15.GL_STREAM_DRAW)
 
             GL20.glUseProgram(program)
+            GL20.glUniform1i(uFlat, if (flat == null) 0 else 1)
+            GL20.glUniform1i(uUseFog, if (surface == null) 0 else 1)
+            if (flat != null) GL20.glUniform4f(uFogColor, flat[0], flat[1], flat[2], 1f)
+            if (mask == null) {
+                GL20.glUniform1i(uMaskKind, 0)
+            } else {
+                GL20.glUniformMatrix3fv(uScreenToMask, false, mask.inverse)
+                GL20.glUniform1i(uMaskImage, 2)
+                val custom = mask.source as? PortalMask.Custom
+                GL20.glUniform1i(uMaskKind, if (custom == null) 2 else 1)
+                if (custom != null) GL20.glUniform1i(uMaskSize, custom.size)
+            }
             GL20.glUniform1i(uTex, 0)
             GL20.glUniform1i(uDepth, 1)
             GL20.glUniform1i(uCopy, if (layerDepth != 0) 1 else 0)
@@ -239,29 +325,34 @@ internal object PortalSurfaceProgram {
                 RenderSystem.bindTexture(layerDepth)
             }
 
-            GL20.glUniform2f(uTargetSize, surface.width.toFloat(), surface.height.toFloat())
             GL20.glUniform2f(uUvScale, uvScaleX, uvScale)
             GL20.glUniform2f(uUvOffset, uvOffsetX, uvOffset)
 
-            GL20.glUniformMatrix4fv(uInvPV, false, matrix)
+            if (surface != null) {
+                val fog = surface.fog
+                surface.invPV.get(matrix)
+                GL20.glUniform2f(uTargetSize, surface.width.toFloat(), surface.height.toFloat())
+                GL20.glUniformMatrix4fv(uInvPV, false, matrix)
 
-            GL20.glUniform1f(uFogStart, fog.start)
-            GL20.glUniform1f(uFogEnd, fog.end)
+                GL20.glUniform1f(uFogStart, fog.start)
+                GL20.glUniform1f(uFogEnd, fog.end)
 
-            GL20.glUniform4f(uFogColor, fog.color[0], fog.color[1], fog.color[2], fog.color[3])
-            val gap = surface.missingColor ?: fog.color
-            GL20.glUniform3f(uMissingColor, gap[0], gap[1], gap[2])
+                GL20.glUniform4f(uFogColor, fog.color[0], fog.color[1], fog.color[2], fog.color[3])
+                val gap = surface.missingColor ?: fog.color
+                GL20.glUniform3f(uMissingColor, gap[0], gap[1], gap[2])
 
-            GL20.glUniform1i(uFogShape, fog.shape)
-            GL20.glUniform1f(uFadeStart, surface.fadeStart)
-            GL20.glUniform1f(uFadeEnd, surface.fadeEnd)
-            val coverage = surface.coverage
-            GL20.glUniform1i(uHasCoverage, if (coverage == null) 0 else 1)
-            if (coverage != null) {
-                GL20.glUniform2f(uCoverageOffset, coverage.offsetX, coverage.offsetZ)
-                GL20.glUniform1iv(uMissingRows, coverage.missing)
+                GL20.glUniform1i(uFogShape, fog.shape)
+                GL20.glUniform1f(uFadeStart, surface.fadeStart)
+                GL20.glUniform1f(uFadeEnd, surface.fadeEnd)
+                val coverage = surface.coverage
+
+                GL20.glUniform1i(uHasCoverage, if (coverage == null) 0 else 1)
+
+                if (coverage != null) {
+                    GL20.glUniform2f(uCoverageOffset, coverage.offsetX, coverage.offsetZ)
+                    GL20.glUniform1iv(uMissingRows, coverage.missing)
+                }
             }
-
             RenderSystem.activeTexture(GL13.GL_TEXTURE0)
             RenderSystem.bindTexture(texture)
 
@@ -290,6 +381,11 @@ internal object PortalSurfaceProgram {
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0)
             GL20.glUseProgram(0)
         } finally {
+            if (image != null) {
+                RenderSystem.activeTexture(GL13.GL_TEXTURE2)
+                RenderSystem.bindTexture(previousImage)
+                RenderSystem.activeTexture(GL13.GL_TEXTURE0)
+            }
             MemoryUtil.memFree(data)
             MemoryUtil.memFree(matrix)
         }
