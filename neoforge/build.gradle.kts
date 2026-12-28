@@ -15,10 +15,10 @@ neoForge.runs.configureEach {
 }
 
 // Portals Compat finalized for Sable 2.0.7
-val testingSableCompat = true
+val testingSableCompat = false
 
 // Portals Compat finalized for DH 3.5.0
-val testingDHCompat = true
+val testingDHCompat = false
 
 val disableSodium = false
 
