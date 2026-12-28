@@ -28,8 +28,8 @@ dependencies {
     compileOnly("maven.modrinth:jade:${"jade_neo"()}")
 
     // distant horizons
-    compileOnly("maven.modrinth:DistantHorizons:3.3.3-1.21.1")
-    compileOnly("maven.modrinth:DistantHorizonsAPI:7.2.0")
+    compileOnly("maven.modrinth:DistantHorizons:3.5.0-1.21.1")
+    compileOnly("maven.modrinth:DistantHorizonsAPI:7.4.0")
 
     // rendering
     compileOnly("net.caffeinemc:sodium-neoforge-mod:0.8.13+mc1.21.1")
