@@ -18,6 +18,7 @@ public abstract class PlayerChunkSenderSeamlessMixin {
 
     @Inject(method = "dropChunk", at = @At("HEAD"), cancellable = true)
     private void bp$keepForSeamlessSwitch(ServerPlayer player, ChunkPos pos, CallbackInfo ci) {
+        SeamlessDimServer.dropped(player, pos);
         if (this.pendingChunks.contains(pos.toLong())) return;
         if (SeamlessDimServer.keepChunk(player, pos)) ci.cancel();
     }

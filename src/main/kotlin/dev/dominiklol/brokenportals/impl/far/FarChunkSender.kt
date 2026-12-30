@@ -4,6 +4,7 @@ import dev.dominiklol.brokenportals.impl.routing.PortalRoutes
 import dev.dominiklol.brokenportals.api.ServerPortalRegistry
 import dev.dominiklol.brokenportals.impl.block.PortalControllerBlockEntity
 import dev.dominiklol.brokenportals.impl.crossdim.CrossDimSender
+import dev.dominiklol.brokenportals.impl.crossdim.SeamlessDimServer
 import dev.dominiklol.brokenportals.impl.interact.PortalMenus
 import dev.dominiklol.brokenportals.impl.mixin.features.portal.ChunkMapEntitiesAccessor
 import dev.dominiklol.brokenportals.impl.mixin.features.portal.TrackedEntityInvoker
@@ -42,6 +43,7 @@ object FarChunkSender {
         PlatformUtil.onPlayerLoggedOut {
             states.remove(it.uuid)
             CrossDimSender.forget(it.uuid)
+            SeamlessDimServer.forget(it.uuid)
             PortalMenus.forget(it.uuid)
         }
     }
@@ -66,14 +68,17 @@ object FarChunkSender {
     }
 
     @JvmStatic
-    fun refreshNow(player: ServerPlayer) {
+    @JvmOverloads
+    fun refreshNow(player: ServerPlayer, budget: Int = Int.MAX_VALUE) {
         if (!FarChunks.active) return
-        update(player.server, player, budget = Int.MAX_VALUE)
+        update(player.server, player, budget, forceTickets = true)
     }
 
     private const val TICKET_REFRESH = 20
 
-    private fun update(server: MinecraftServer, player: ServerPlayer, budget: Int = FarChunks.chunksPerPass) {
+    private fun update(
+        server: MinecraftServer, player: ServerPlayer, budget: Int = FarChunks.chunksPerPass, forceTickets: Boolean = false,
+    ) {
         PortalRoutes.sync(player)
         var left = budget
         val level = player.serverLevel()
@@ -84,7 +89,7 @@ object FarChunkSender {
             states[player.uuid] = st
         }
 
-        val refreshTickets = budget == Int.MAX_VALUE || server.tickCount % TICKET_REFRESH == 0
+        val refreshTickets = forceTickets || server.tickCount % TICKET_REFRESH == 0
         val viewed = viewedPortals(server, player, level)
         val nested = NestedPortalChunks.collect(server, player, viewed, refreshTickets)
         val view = player.chunkTrackingView

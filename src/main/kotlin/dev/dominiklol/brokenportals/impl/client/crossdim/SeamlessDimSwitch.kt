@@ -55,6 +55,9 @@ object SeamlessDimSwitch {
         val placement =
             PortalTeleport.findClientExit(player, target.level, entrance, exitController, transform, from, eye)
                 ?: return false
+
+        val t0 = System.nanoTime()
+
         val before = PlayerState.capture(player)
         val slideBefore = HighSpeedCompat.captureClient()
         val acc = conn as ClientPacketListenerLevelAccessor
@@ -79,6 +82,11 @@ object SeamlessDimSwitch {
             entrance.blockPos, target.dim, old, player.tickCount, before, entrance, from,
             slideBefore, HighSpeedCompat.captureClient()
         )
+
+        if (ClientDimensions.logTimings) LOGGER.info(
+            "[portal] switched to {} in {} ms", target.dim.location(), "%.2f".format((System.nanoTime() - t0) / 1_000_000.0)
+        )
+
         return true
     }
 

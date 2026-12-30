@@ -19,6 +19,7 @@ import net.minecraft.network.protocol.game.ClientGamePacketListener
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
+import java.util.WeakHashMap
 
 object ClientDimensions {
     private val LOGGER = LogUtils.getLogger()
@@ -66,6 +67,12 @@ object ClientDimensions {
 
     private var home: ClientLevel? = null
     private var depth = 0
+
+    /** Window size a renderer's own framebuffers were last made for. */
+    private val rendererSizes = WeakHashMap<LevelRenderer, Long>()
+
+    private fun windowSize(mc: Minecraft): Long =
+        (mc.window.width.toLong() shl 32) or (mc.window.height.toLong() and 0xffffffffL)
 
     private var original: LevelRenderer? = null
 
@@ -168,11 +175,20 @@ object ClientDimensions {
         mc.level = target.level
         (mc as MinecraftLevelRendererAccessor).`bp$setLevelRenderer`(target.renderer)
         (mc.connection as ClientPacketListenerLevelAccessor?)?.`bp$setLevel`(target.level)
-        target.renderer.resize(mc.window.width, mc.window.height)
+
+        val size = windowSize(mc)
+
+        rendererSizes[oldRenderer] = size
+
+        if (rendererSizes.put(target.renderer, size) != size) target.renderer.resize(mc.window.width, mc.window.height)
+        else target.renderer.needsUpdate()
+
         home = target.level
 
         mc.entityRenderDispatcher.setLevel(target.level)
         mc.blockEntityRenderDispatcher.level = target.level
+
+        (mc.gameRenderer.lightTexture() as LightTextureAccessor).`bp$setUpdateLightTexture`(true)
 
         PortalRenderer.invalidatePairs()
         return old
@@ -206,11 +222,16 @@ object ClientDimensions {
         val acc = conn as ClientPacketListenerLevelAccessor
         val data = ClientLevel.ClientLevelData(main.levelData.difficulty, main.levelData.isHardcore, p.flat)
         val pooled = rendererPool.remove(p.dim)
+
         val renderer = pooled ?: run {
             val renderBuffers = buffers.getOrPut(p.dim) { RenderBuffers(SECTION_BUILDERS) }
             LevelRenderer(mc, mc.entityRenderDispatcher, mc.blockEntityRenderDispatcher, renderBuffers)
-                .also { it.onResourceManagerReload(mc.resourceManager) }
+                .also {
+                    it.onResourceManagerReload(mc.resourceManager)
+                    rendererSizes[it] = windowSize(mc)
+                }
         }
+
         val t2 = System.nanoTime()
         val level = ClientLevel(
             conn, data, p.dim, type,

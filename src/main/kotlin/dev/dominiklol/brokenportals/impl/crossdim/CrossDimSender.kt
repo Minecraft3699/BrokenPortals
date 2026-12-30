@@ -22,6 +22,9 @@ import java.util.*
 import kotlin.math.max
 
 object CrossDimSender {
+    @JvmField
+    var unloadsPerPass = 16
+
     private class DimState(val level: ServerLevel, player: ServerPlayer) {
         val sent = LongOpenHashSet()
         val entities = CrossDimEntities(level, player)
@@ -80,6 +83,12 @@ object CrossDimSender {
         return out ?: emptyList()
     }
 
+    fun sentIn(player: ServerPlayer, level: ServerLevel): LongSet {
+        val st = states[player.uuid] ?: return LongOpenHashSet()
+        val ds = st.dims[level.dimension()]
+        return if (st.player === player && ds != null && ds.level === level) ds.sent else LongOpenHashSet()
+    }
+
     @JvmStatic
     fun openViews(player: ServerPlayer): Map<ServerLevel, LongSet> {
         val st = states[player.uuid] ?: return emptyMap()
@@ -103,6 +112,9 @@ object CrossDimSender {
 
         val wanted = wanted(server, player, home, nested)
 
+        var unloads = unloadsPerPass
+        val lingering = HashSet<ResourceKey<Level>>()
+
         val dimIt = st.dims.entries.iterator()
         while (dimIt.hasNext()) {
             val [dim, ds] = dimIt.next()
@@ -112,13 +124,23 @@ object CrossDimSender {
                 val p = it.nextLong()
                 if (want == null || !want.chunks.containsKey(p)) {
                     val chunk = ChunkPos(p)
+
                     if (!SablePortalMount.isPlot(ds.level, chunk)) {
+                        if (unloads <= 0) {
+                            lingering.add(dim)
+                            continue
+                        }
+
+                        unloads--
+
                         CrossDimPackets.sendWrapped(player, dim, ClientboundForgetLevelChunkPacket(chunk))
                     }
+
                     it.remove()
                 }
+
             }
-            if (want == null) {
+            if (want == null && dim !in lingering) {
                 ds.entities.release()
                 CrossDimPackets.sendClose(player, DimClosePayload(dim))
                 dimIt.remove()
@@ -126,26 +148,51 @@ object CrossDimSender {
         }
 
         var budget = budgetIn
+
         for ([dim, want] in wanted) {
             var ds = st.dims[dim]
+
             if (ds == null) {
                 ds = DimState(want.level, player)
                 st.dims[dim] = ds
                 CrossDimPackets.sendOpen(player, openPayload(want.level, want.center))
             }
+
             for ([p, _] in want.chunks.entries.sortedBy { it.value }) {
                 if (budget <= 0) break
                 if (ds.sent.contains(p) || SablePortalMount.isPlot(want.level, ChunkPos(p))) continue
                 val chunk = want.level.chunkSource.getChunkNow(ChunkPos.getX(p), ChunkPos.getZ(p)) ?: continue
+
                 CrossDimPackets.sendWrapped(
                     player, dim, ClientboundLevelChunkWithLightPacket(chunk, want.level.lightEngine, null, null)
                 )
+
                 ds.sent.add(p)
+
                 budget--
             }
         }
 
-        for (ds in st.dims.values) ds.entities.update(ds.sent)
+        for ([dim, ds] in st.dims) {
+            if (dim !in lingering) {
+                ds.entities.update(ds.sent)
+                continue
+            }
+
+            val want = wanted[dim]
+            val visible = LongOpenHashSet()
+
+            if (want != null) {
+                val it = ds.sent.iterator()
+
+                while (it.hasNext()) {
+                    val p = it.nextLong()
+                    if (want.chunks.containsKey(p)) visible.add(p)
+                }
+            }
+
+            ds.entities.update(visible)
+        }
         return budget
     }
 
